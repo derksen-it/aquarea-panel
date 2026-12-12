@@ -250,9 +250,14 @@ When multiple panels control the same heat pump, connect them to **the same
 MQTT broker** and use the same HeishaMon prefix. The newest panel to join becomes
 **CV master**. Only that panel can switch space heating on/off, including the
 automatic room controller. All other UI controls remain available on followers.
-The controlling panel's settings icon is orange. No role labels or panel IDs are
-shown in the UI. An ordinary reconnect does not take control from a healthy
-master. If the master disappears, a follower takes over after about 12–15 seconds.
+The master shows both the details and settings icons in orange. On other
+panels both icons are white. When two or more panels are online, a small
+number in the upper-right corner of the settings button shows the total,
+including this panel. The count includes up to 16 panels running versions
+that announce their presence. A disconnected panel drops out after about
+seven seconds.
+
+An ordinary reconnect does not take control from a healthy master. If the master disappears, a follower takes over after about 12–15 seconds.
 
 The common broker may be an external server, or one panel's internal broker with
 the other panels connecting to it in External broker mode. Separate internal
@@ -342,6 +347,17 @@ Panasonic room target of 10–30 °C. Requests outside this range are skipped.
 Select **None** under **Room temperature sensor** to stop automatic requests.
 The last Panasonic setting can remain in effect if the panel stops sending
 requests. Check the target on the controller when switching control methods.
+
+Under **Settings → Powerful (90 min)**, use **−** and **+** to set the
+temperature difference in 0.5 °C steps from 0 to 30 °C. The panel saves the
+setting automatically. The default is 1 °C.
+
+When you change the CV target on the panel or through the selected MQTT topic,
+the panel requests 90 minutes of Powerful if the new target exceeds the measured
+room temperature by **more than** the configured difference. At 19 °C with the
+default setting, changing the target to 20 °C leaves Powerful off. Changing it
+to 20.5 °C starts Powerful. A falling room temperature, a repeated target or
+a change to the threshold alone cannot start it.
 
 Selecting **CV Off** manually pauses room regulation until you select **CV On**
 again. Automatic room control leaves cooling and Auto modes unchanged.

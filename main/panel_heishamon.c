@@ -9,7 +9,8 @@
 #include <string.h>
 
 /* One fixed-size model, protected across the MQTT worker and the LVGL thread. */
-static uint64_t revision;
+static uint64_t revision, powerful_edit;
+static int powerful_threshold = PANEL_POWERFUL_THRESHOLD_DEFAULT;
 static struct { panel_tank_goal_t value; bool publish, dirty, published_this_session; } tank_goal;
 static pthread_mutex_t mutex = PTHREAD_MUTEX_INITIALIZER;
 static char prefix[PANEL_HEISHAMON_PREFIX_MAX + 1] = PANEL_HEISHAMON_DEFAULT_PREFIX;
@@ -110,6 +111,7 @@ bool panel_heishamon_configure(const char *value, uint64_t expiry)
     memcpy(prefix, value, length + 1);
     stale_ms = expiry;
     memset(&model, 0, sizeof(model));
+    powerful_edit = 0;
     memset(&tank_goal, 0, sizeof(tank_goal));
     model.availability_revision = ++revision;
     model.mqtt_generation = model.availability_revision;
@@ -146,6 +148,29 @@ static struct {
     int tenths;
 } target_publication;
 
+void panel_room_set_powerful_threshold(int tenths)
+{
+    pthread_mutex_lock(&mutex);
+    powerful_threshold = tenths;
+    powerful_edit = 0;
+    pthread_mutex_unlock(&mutex);
+}
+
+/* Compare the measured temperature without rounding it to display precision.
+ * Subtract in integer tenths so equality is stable for decimal MQTT targets. */
+static bool exceeds_powerful_threshold(panel_hm_reading_t target)
+{
+    if (!room_model.temperature.known || !target.known) return false;
+    int boundary = (int)lroundf(target.value * 10) - powerful_threshold;
+    return room_model.temperature.value < boundary / 10.0f;
+}
+
+static void target_changed(panel_hm_reading_t target, bool live_edit)
+{
+    ++room_control_revision;
+    powerful_edit = live_edit && exceeds_powerful_threshold(target) ? room_control_revision : 0;
+}
+
 static bool external_topic_valid(const char *topic, const char *root, const char *suffix)
 {
     if (!topic) return false;
@@ -175,6 +200,7 @@ static bool external_select(panel_room_snapshot_t *model, const char *topic, boo
     pthread_mutex_lock(&mutex);
     if (strcmp(model->selected, topic)) {
         if (target) target_publication.pending = false;
+        powerful_edit = 0;
         ++room_control_revision;
         strcpy(model->selected, topic);
         memset(&model->temperature, 0, sizeof(model->temperature));
@@ -189,7 +215,7 @@ bool panel_room_select(const char *topic) { return external_select(&room_model, 
 bool panel_target_select(const char *topic) { return external_select(&target_model, topic, true); }
 
 static bool external_receive_locked(panel_room_snapshot_t *model, const char *topic,
-                                    const void *payload, size_t length, uint64_t now, bool target)
+                                    const void *payload, size_t length, uint64_t now, bool target, bool replay)
 {
     if (!(target ? panel_target_topic_valid(topic) : panel_room_topic_valid(topic))) return false;
     char text[32];
@@ -207,8 +233,12 @@ static bool external_receive_locked(panel_room_snapshot_t *model, const char *to
     if (!strcmp(model->selected, topic)) {
         if (target) target_publication.pending = false;
         if (target && (model->temperature.known != valid ||
-            (valid && model->temperature.value != value))) ++room_control_revision;
+            (valid && model->temperature.value != value)))
+            target_changed(reading, model->temperature.known && !replay);
         model->temperature = reading;
+        if (!target && powerful_edit &&
+            !exceeds_powerful_threshold(*target_model.selected ? target_model.temperature : local_room_target))
+            powerful_edit = 0;
     }
     size_t index = 0;
     while (index < model->count && strcmp(model->sensors[index].topic, topic)) ++index;
@@ -245,7 +275,10 @@ void panel_target_local(int tenths)
 {
     if (tenths < 50 || tenths > 350) return;
     pthread_mutex_lock(&mutex);
+    panel_hm_reading_t previous = *target_model.selected ? target_model.temperature : local_room_target;
     local_room_target = (panel_hm_reading_t){.known = true, .value = tenths / 10.0f};
+    if (!previous.known || previous.value != local_room_target.value)
+        target_changed(local_room_target, true);
     target_model.temperature = local_room_target;
     target_publication.pending = *target_model.selected != 0;
     target_publication.tenths = tenths;
@@ -258,7 +291,6 @@ void panel_target_local(int tenths)
         }
         if (index < target_model.count) target_model.sensors[index].temperature = local_room_target;
     }
-    ++room_control_revision;
     pthread_mutex_unlock(&mutex);
 }
 
@@ -284,6 +316,7 @@ void panel_target_restore_local(int tenths, bool known)
     panel_hm_reading_t restored = {.known = known, .value = known ? tenths / 10.0f : 0};
     if (restored.known != local_room_target.known || restored.value != local_room_target.value)
         ++room_control_revision;
+    powerful_edit = 0;
     local_room_target = restored;
     pthread_mutex_unlock(&mutex);
 }
@@ -294,6 +327,7 @@ void panel_room_control_input(panel_room_control_input_t *input)
     input->temperature = room_model.temperature;
     input->target = *target_model.selected ? target_model.temperature : local_room_target;
     input->configuration_revision = room_control_revision;
+    input->powerful_edit = powerful_edit;
     pthread_mutex_unlock(&mutex);
 }
 
@@ -387,6 +421,7 @@ static bool receive_locked(const char *name, const void *payload, size_t length,
             model.mqtt_generation = model.availability_revision;
             model.offline = true;
             model.mqtt_offline = true;
+            powerful_edit = 0;
             clear_readings();
         } else if (text_valid && !strcmp(text, "Online")) {
             model.availability_revision = ++revision;
@@ -469,8 +504,8 @@ bool panel_heishamon_receive_mqtt(const char *topic, const void *payload, size_t
         }
         pthread_mutex_unlock(&mutex); return true;
     }
-    bool handled = external_receive_locked(&room_model, topic, payload, length, now_ms, false);
-    handled |= external_receive_locked(&target_model, topic, payload, length, now_ms, true);
+    bool handled = external_receive_locked(&room_model, topic, payload, length, now_ms, false, replay);
+    handled |= external_receive_locked(&target_model, topic, payload, length, now_ms, true, replay);
     size_t prefix_length = strlen(prefix);
     if (!strncmp(topic, prefix, prefix_length) && topic[prefix_length] == '/')
         handled = receive_locked(topic + prefix_length + 1, payload, length, now_ms, false);
@@ -654,6 +689,7 @@ done:
 void panel_heishamon_transport_lost(void)
 {
     if (pthread_mutex_lock(&mutex) != 0) return;
+    powerful_edit = 0;
     tank_goal.published_this_session = false;
     target_publication.pending = false;
     room_model.temperature.known = target_model.temperature.known = false;

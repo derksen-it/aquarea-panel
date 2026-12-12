@@ -1,6 +1,7 @@
 #define _POSIX_C_SOURCE 200809L
 #include "panel_master.h"
 #include "panel_mqtt_lease.h"
+#include "panel_mqtt_tick.h"
 #include "panel_tank.h"
 #include "panel_room.h"
 #include "panel_time.h"
@@ -17,6 +18,14 @@
 
 #define HEARTBEAT_MS 2000
 #define FAILOVER_MS 12000
+#define PRESENCE_TIMEOUT_MS 7000
+#define MAX_PEERS 15
+static char presence_topic[160];
+static uint64_t next_presence_ms;
+static struct {
+    char id[32];
+    uint64_t expires;
+} peers[MAX_PEERS];
 static pthread_mutex_t mutex = PTHREAD_MUTEX_INITIALIZER;
 static panel_master_snapshot_t state;
 static char master_topic[160], fixed_id[24], online[48], offline[48];
@@ -26,7 +35,7 @@ static int pending_mode, pending_power, pending_room_target, pending_sensor;
 static bool pending_power_known;
 static uint64_t command_generation;
 static uint64_t last_owner_ms, next_announce_ms, attempt_deadline, retry_at;
-static uint64_t pending_deadline, pending_session;
+static uint64_t pending_deadline, pending_session, pending_powerful_edit;
 static unsigned jitter_ms;
 
 static void authority(bool allowed)
@@ -58,6 +67,7 @@ bool panel_master_init(void)
     for (const unsigned char *p = (const unsigned char *)prefix; *p; ++p)
         hash = (hash ^ *p) * UINT64_C(1099511628211);
     snprintf(fixed_id, sizeof(fixed_id), "aq-cv-%016" PRIx64, hash);
+    snprintf(presence_topic, sizeof(presence_topic), "aquarea_panel/%s/presence", prefix);
     snprintf(master_topic, sizeof(master_topic), "aquarea_panel/%s/cv_master", prefix);
     pthread_mutex_lock(&mutex);
     for (unsigned i = 0; i < sizeof(random); ++i) snprintf(state.self + i * 2, 3, "%02x", random[i]);
@@ -73,6 +83,9 @@ void panel_master_snapshot(panel_master_snapshot_t *snapshot)
 {
     pthread_mutex_lock(&mutex);
     *snapshot = state;
+    uint64_t now = panel_now_ms();
+    for (unsigned i = 0; i < MAX_PEERS; ++i)
+        if (peers[i].expires > now) ++snapshot->online_count;
     pthread_mutex_unlock(&mutex);
 }
 
@@ -84,18 +97,65 @@ bool panel_master_can_heat(void)
     return allowed;
 }
 
-void panel_master_receive(const char *topic, const void *payload, size_t length)
+void panel_presence_reset(void)
 {
     pthread_mutex_lock(&mutex);
-    if (!initialized || !topic || strcmp(topic, master_topic) || !payload ||
+    memset(peers, 0, sizeof(peers));
+    next_presence_ms = 0;
+    state.online_count = 0;
+    pthread_mutex_unlock(&mutex);
+}
+
+void panel_presence_tick(void)
+{
+    uint64_t now = panel_now_ms();
+    pthread_mutex_lock(&mutex);
+    bool due = initialized && now >= next_presence_ms;
+    if (due) {
+        next_presence_ms = now + HEARTBEAT_MS;
+        state.online_count = 1;
+    }
+    pthread_mutex_unlock(&mutex);
+    if (due) panel_mqtt_publish(presence_topic, state.self);
+}
+
+static bool valid_id(const char *id)
+{
+    for (unsigned i = 0; i < 32; ++i)
+        if (!((id[i] >= '0' && id[i] <= '9') || (id[i] >= 'a' && id[i] <= 'f'))) return false;
+    return true;
+}
+
+static void record_peer(const char *id)
+{
+    if (!valid_id(id) || !memcmp(state.self, id, 32)) return;
+    uint64_t now = panel_now_ms();
+    unsigned slot = MAX_PEERS;
+    for (unsigned i = 0; i < MAX_PEERS; ++i) {
+        if (peers[i].expires <= now) slot = i;
+        else if (!memcmp(peers[i].id, id, 32)) {
+            peers[i].expires = now + PRESENCE_TIMEOUT_MS;
+            return;
+        }
+    }
+    if (slot == MAX_PEERS) return;
+    memcpy(peers[slot].id, id, 32);
+    peers[slot].expires = now + PRESENCE_TIMEOUT_MS;
+}
+
+void panel_master_receive(const char *topic, const void *payload, size_t length, bool retained)
+{
+    if (!topic || !payload) return;
+    pthread_mutex_lock(&mutex);
+    if (initialized && !retained && length == 32 && !strcmp(topic, presence_topic))
+        record_peer(payload);
+    if (!initialized || strcmp(topic, master_topic) ||
         (length != 39 && length != 40)) { pthread_mutex_unlock(&mutex); return; }
     const char *text = payload;
     bool is_online = length == 39 && !memcmp(text, "online ", 7);
     bool is_offline = length == 40 && !memcmp(text, "offline ", 8);
     const char *id = text + (is_online ? 7 : 8);
-    bool valid = is_online || is_offline;
-    for (unsigned i = 0; valid && i < 32; ++i)
-        valid = (id[i] >= '0' && id[i] <= '9') || (id[i] >= 'a' && id[i] <= 'f');
+    bool valid = (is_online || is_offline) && valid_id(id);
     if (valid && is_online) {
         memcpy(state.owner, id, 32); state.owner[32] = 0;
         last_owner_ms = panel_now_ms();
@@ -123,6 +183,13 @@ static bool room_target_current(const panel_hm_snapshot_t *model, int target)
     return panel_room_setpoint(model, &room) == target;
 }
 
+static uint64_t current_powerful_edit(void)
+{
+    panel_room_control_input_t room;
+    panel_room_control_input(&room);
+    return room.powerful_edit;
+}
+
 static int zone_sensor(const panel_hm_snapshot_t *model)
 {
     return model->fields[PANEL_HM_ZONE_SENSOR].known ? (int)model->fields[PANEL_HM_ZONE_SENSOR].value : -1;
@@ -142,18 +209,24 @@ bool panel_master_queue_cv(const char *topic, const char *payload,
     bool power = !strcmp(topic, expected);
     snprintf(expected, sizeof(expected), "%s/commands/SetZ1HeatRequestTemperature", prefix);
     bool room = !strcmp(topic, expected);
+    snprintf(expected, sizeof(expected), "%s/commands/SetPowerfulMode", prefix);
+    bool powerful = !strcmp(topic, expected);
     int target = 0;
     if (room || tank) {
         if (strlen(payload) != 2 || payload[0] < '0' || payload[0] > '9' ||
             payload[1] < '0' || payload[1] > '9') return false;
         target = (payload[0] - '0') * 10 + payload[1] - '0';
         if (room ? !panel_room_setpoint_valid(target) : (target < 40 || target > 75)) return false;
+    } else if (powerful) {
+        if (strcmp(payload, "3")) return false;
     } else if (mode) {
         if (strcmp(payload, "0") && strcmp(payload, "3") && strcmp(payload, "4")) return false;
     } else if (!power || (strcmp(payload, "0") && strcmp(payload, "1"))) return false;
     panel_hm_snapshot_t model;
     panel_heishamon_snapshot(panel_now_ms(), &model);
     if (room && !room_target_current(&model, target)) return false;
+    uint64_t edit = powerful ? current_powerful_edit() : 0;
+    if (powerful && (!edit || !panel_powerful_ready(&model))) return false;
     pthread_mutex_lock(&mutex);
     bool allowed = state.master && !pending && model.mqtt_status == PANEL_HM_LIVE &&
         model.mqtt_generation == mqtt_generation && model.fields[PANEL_HM_MODE].known && (!tank || panel_tank_write_allowed(&model));
@@ -164,6 +237,7 @@ bool panel_master_queue_cv(const char *topic, const char *payload,
         pending_session = mqtt_generation;
         pending_mode = (int)model.fields[PANEL_HM_MODE].value;
         pending_tank = tank;
+        pending_powerful_edit = edit;
         pending_room_target = room ? target : 0;
         pending_sensor = zone_sensor(&model);
         pending_power_known = model.fields[PANEL_HM_POWER_STATE].known;
@@ -226,6 +300,7 @@ void panel_master_tick(const char *host, int port)
     uint64_t deadline = pending_deadline, session = pending_session, generation = state.generation;
     int source_mode = pending_mode;
     bool sends_tank = pending_tank;
+    uint64_t edit = pending_powerful_edit;
     int room_target = pending_room_target, source_sensor = pending_sensor;
     bool source_power_known = pending_power_known;
     int source_power = pending_power;
@@ -252,6 +327,7 @@ void panel_master_tick(const char *host, int port)
             model.fields[PANEL_HM_MODE].known && model.fields[PANEL_HM_MODE].value == source_mode &&
             (sends_tank ? panel_tank_write_allowed(&model) : zone_sensor(&model) == source_sensor) &&
             (!room_target || room_target_current(&model, room_target)) &&
+            (!edit || (panel_powerful_ready(&model) && current_powerful_edit() == edit)) &&
             (!source_power_known || (model.fields[PANEL_HM_POWER_STATE].known && model.fields[PANEL_HM_POWER_STATE].value == source_power)) &&
             master.master && master.generation == generation && !panel_mqtt_lease_cv(topic, value))
             panel_master_stop();

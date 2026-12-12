@@ -73,8 +73,40 @@ bool panel_settings_normalize_host(const char *input, char *output, size_t capac
     return true;
 }
 
+static bool threshold_valid(int tenths)
+{
+    return tenths >= 0 && tenths <= PANEL_POWERFUL_THRESHOLD_MAX && tenths % PANEL_ROOM_TARGET_STEP == 0;
+}
+
+static int load_powerful_threshold(void)
+{
+    char text[4] = "";
+    if (!panel_settings_powerful_load(text, sizeof(text)) || !*text) return PANEL_POWERFUL_THRESHOLD_DEFAULT;
+    int tenths = 0;
+    for (const char *p = text; *p; ++p) {
+        if (*p < '0' || *p > '9') return PANEL_POWERFUL_THRESHOLD_DEFAULT;
+        tenths = tenths * 10 + *p - '0';
+    }
+    return threshold_valid(tenths) ? tenths : PANEL_POWERFUL_THRESHOLD_DEFAULT;
+}
+
+bool panel_settings_save_powerful_threshold(int tenths)
+{
+    if (!threshold_valid(tenths)) return false;
+    char text[8];
+    snprintf(text, sizeof(text), "%d", tenths);
+    if (!panel_settings_powerful_save(text)) return false;
+    pthread_mutex_lock(&mutex);
+    state.powerful_threshold_tenths = tenths;
+    pthread_mutex_unlock(&mutex);
+    panel_room_set_powerful_threshold(tenths);
+    return true;
+}
+
 void panel_settings_init(void)
 {
+    int threshold = load_powerful_threshold();
+    panel_room_set_powerful_threshold(threshold);
     char tank[8] = "";
     bool tank_known = panel_settings_tank_load(tank, sizeof(tank)) && strlen(tank) == 2 &&
         tank[0] >= '4' && tank[0] <= '7' && tank[1] >= '0' && tank[1] <= '9';
@@ -117,6 +149,7 @@ void panel_settings_init(void)
     state.mqtt_external = !mqtt_valid || mqtt_external;
     if (mqtt_valid) strcpy(state.mqtt_address, mqtt_address);
     state.mqtt_revision = 1;
+    state.powerful_threshold_tenths = threshold;
     panel_heishamon_clear_http();
     if (loaded && valid) strcpy(state.host, normalized);
     snprintf(state.status, sizeof(state.status), "%s", !loaded || !valid ?

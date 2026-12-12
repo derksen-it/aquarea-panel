@@ -1,5 +1,16 @@
 # Aquarea Panel — development guidelines
 
+## Automatic Powerful on CV target edits
+
+- Compare the new panel target with the selected room reading at the time of
+  a local edit or changed live MQTT target. Use a strict difference above the
+  saved threshold (default 1 °C). Never trigger from retained replay, startup,
+  room fluctuations, a threshold edit or the rounded Panasonic setpoint.
+- The master can hold one qualifying edit for up to 20 seconds while normal
+  room control runs. Use SetPowerfulMode=3 for 90 minutes and require fresh
+  Powerful_Mode_Time feedback. Skip the request if already at 90 minutes.
+  Leave timing to the pump. Test with test_panel_control.py and test_mqtt_service.py.
+
 ## Zone 1 internal thermostat — December 12, 2026
 
 - Automatic room control requires known TOP111. Water (0) keeps the existing
@@ -1042,8 +1053,8 @@ Confirmed in two full-data publications:
   the old client/outbox. No queued CV command is replayed after a takeover.
 - Both automatic room demand and manual CV On/Off require master authority.
   Other UI controls remain usable on followers. Losing authority cancels pending
-  CV requests; gaining it permits a fresh room-demand evaluation. The master has
-  an orange settings icon; CV and MQTT settings show role/owner information.
+  CV requests. Gaining it permits a fresh room-demand evaluation. The master
+  has orange details and settings icons.
 - External telemetry has a sixth subscription for coordination. Internal mode
   waits for its listener's first working tick before claiming via loopback.
   Native clients keep separate globals and hidden libmosquitto symbols; firmware
@@ -1164,9 +1175,13 @@ Confirmed in two full-data publications:
 - All secondary screens share one subtle Back button at the far upper right,
   including Settings, MQTT and diagnostic details. Power icons stay inside their
   reading cards; they are not part of the Back/navigation row. Remove the old bottom navigation buttons and left-side Back.
-- The settings icon color is the only UI ownership indication. Remove all master,
-  follower and owner-ID labels from control/MQTT screens. Keep ownership checks
-  and console diagnostics, but use neutral text for UI-visible cancellation.
+- Both home navigation icons turn orange for the master and white for followers.
+  Keep role and owner-ID labels off the control and MQTT screens.
+- Show the online count inside the settings button only above one. Every panel
+  publishes its boot ID on aquarea_panel/<prefix>/presence every two seconds
+  without retain. Count this panel and up to 15 unique peers heard within seven
+  seconds. Clear peers when the transport stops. Presence never grants control
+  and must survive a change of master on the same connection.
 - GUI tests use pointer taps on home/detail power controls and verify navigation
   positions in both display sizes without contacting a real heat pump.
 

@@ -61,6 +61,7 @@ int main(void) {
             char topic[160]; panel_tank_goal_topic(topic, sizeof(topic));
             ok = panel_heishamon_receive(topic, command + 10, strlen(command + 10), panel_now_ms());
         }
+        else if (!strncmp(command, "boost ", 6)) ok = panel_settings_save_powerful_threshold(atoi(command + 6));
         else if (!strncmp(command, "tank ", 5)) ok = panel_settings_save_tank_target(atoi(command + 5));
         else if (!strncmp(command, "dhw ", 4)) ok = panel_settings_save_independent_tank_control(atoi(command + 4) != 0);
         else if (!strncmp(command, "external ", 9)) ok = panel_settings_save_mqtt(true, command + 9);
@@ -89,6 +90,7 @@ int main(void) {
         panel_settings_snapshot(&state);
         cJSON *root = cJSON_CreateObject();
         cJSON_AddBoolToObject(root, "ok", ok);
+        cJSON_AddNumberToObject(root, "boost", state.powerful_threshold_tenths);
         cJSON_AddBoolToObject(root, "dhw", applied_dhw);
         cJSON_AddBoolToObject(root, "slow_write", atomic_load(&slow_write));
         panel_tank_goal_t tank_goal; panel_tank_goal_snapshot(&tank_goal);
@@ -135,6 +137,19 @@ int main(void) {
 
 
 class SettingsTest(unittest.TestCase):
+    def test_powerful_threshold(self):
+        probe = self.probe()
+        self.assertEqual(self.command(probe)["boost"], 10)
+        for value in (0, 300, 15):
+            self.assertTrue(self.command(probe, f"boost {value}")["ok"])
+            self.assertEqual(self.command(self.probe())["boost"], value)
+        for value in (-5, 6, 305):
+            self.assertFalse(self.command(probe, f"boost {value}")["ok"])
+            self.assertEqual(self.command(probe)["boost"], 15)
+        for text in ("", "7", "305", "1.5", "15\nextra", "15\x00"):
+            Path(str(self.path) + ".boost").write_text(f"aquarea-settings-v1\npowerful_delta={text}\n")
+            self.assertEqual(self.command(self.probe())["boost"], 10)
+
     def test_invalid_saved_tank_goal_never_adopts_lowered_pump_target(self):
         self.path.parent.mkdir(parents=True)
         Path(str(self.path) + ".dhw").write_text("aquarea-settings-v1\ndhw_delay=1\n")

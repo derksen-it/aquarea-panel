@@ -35,11 +35,12 @@ static lv_obj_t *metric_values[3], *connection_label[2], *connection_dot[2], *fa
 static lv_obj_t *compressor_label, *power_label;
 static lv_obj_t *settings_host, *settings_message, *settings_keyboard, *settings_sensor, *settings_target;
 static lv_obj_t *tank_control_buttons[2];
+static lv_obj_t *powerful_threshold_value;
 static bool tank_control_save_failed;
 static bool settings_closing, mqtt_closing;
 static lv_obj_t *mqtt_overlay, *mqtt_mode, *mqtt_address, *mqtt_address_label;
 static lv_obj_t *mqtt_message, *mqtt_keyboard, *mqtt_description;
-static lv_obj_t *settings_icon;
+static lv_obj_t *settings_icon, *details_icon, *panel_count;
 static lv_obj_t *cv_overlay, *cv_message, *cv_command_message, *cv_heating_caption;
 static bool cv_target_save_failed, tank_target_save_failed;
 static lv_obj_t *cv_control_values[5], *cv_request_caption;
@@ -442,7 +443,7 @@ static void close_settings(lv_event_t *event)
         settings_closing = mqtt_closing = true;
         lv_obj_delete(settings_overlay);
         settings_overlay = NULL;
-        settings_host = settings_message = settings_keyboard = settings_sensor = settings_target = NULL;
+        settings_host = settings_message = settings_keyboard = settings_sensor = settings_target = powerful_threshold_value = NULL;
         mqtt_overlay = mqtt_mode = mqtt_address = mqtt_address_label = NULL;
         mqtt_message = mqtt_keyboard = mqtt_description = NULL;
         settings_closing = mqtt_closing = false;
@@ -707,6 +708,28 @@ static void open_mqtt_settings(lv_event_t *event)
     refresh(NULL);
 }
 
+static void display_powerful_threshold(int tenths)
+{
+    char text[16];
+    snprintf(text, sizeof(text), "%d.%d °C", tenths / 10, tenths % 10);
+    lv_label_set_text(powerful_threshold_value, text);
+}
+
+static void adjust_powerful_threshold(lv_event_t *event)
+{
+    hide_keyboard(NULL);
+    panel_settings_snapshot_t settings;
+    panel_settings_snapshot(&settings);
+    int next = settings.powerful_threshold_tenths + (int)(intptr_t)lv_event_get_user_data(event);
+    if (next < 0 || next > PANEL_POWERFUL_THRESHOLD_MAX) return;
+    if (!panel_settings_save_powerful_threshold(next)) {
+        show_settings_error("Cannot save Powerful threshold");
+        return;
+    }
+    host_changed(NULL);
+    display_powerful_threshold(next);
+}
+
 static void open_settings(lv_event_t *event)
 {
     (void)event;
@@ -747,7 +770,7 @@ static void open_settings(lv_event_t *event)
     lv_obj_t *reload_text = label(reload, "Reload readings", 0, 0, body_font(), TEXT);
     lv_obj_center(reload_text);
     box(settings_overlay, 32, 310, 656, 1, BORDER, 0);
-    box(settings_overlay, 32, 602, 656, 1, BORDER, 0);
+    box(settings_overlay, 32, 548, 656, 1, BORDER, 0);
     back_button(settings_overlay, leave_settings);
     label(settings_overlay, "Room temperature sensor", 32, 326, body_font(), WATER);
     settings_sensor = lv_dropdown_create(settings_overlay);
@@ -785,7 +808,21 @@ static void open_settings(lv_event_t *event)
     refresh_sensor_options();
     lv_obj_add_event_cb(settings_sensor, selection_changed, LV_EVENT_VALUE_CHANGED, NULL);
     lv_obj_add_event_cb(settings_target, selection_changed, LV_EVENT_VALUE_CHANGED, NULL);
-    settings_message = label(settings_overlay, "", 32, 582, small_font(), MUTED);
+    label(settings_overlay, "Powerful (90 min)", 32, 564, body_font(), WATER);
+    label(settings_overlay, "Target above room by more than", 32, 598, small_font(), MUTED);
+    powerful_threshold_value = label(settings_overlay, "", 486, 582, body_font(), TEXT);
+    lv_obj_set_width(powerful_threshold_value, px(120));
+    lv_obj_set_style_text_align(powerful_threshold_value, LV_TEXT_ALIGN_CENTER, 0);
+    display_powerful_threshold(settings_view.powerful_threshold_tenths);
+    for (int i = 0; i < 2; ++i) {
+        lv_obj_t *button = box(settings_overlay, i ? 616 : 404, 562, 72, 64, BORDER, 14);
+        lv_obj_add_flag(button, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_add_event_cb(button, adjust_powerful_threshold, LV_EVENT_CLICKED,
+                            (void *)(intptr_t)(i ? PANEL_ROOM_TARGET_STEP : -PANEL_ROOM_TARGET_STEP));
+        lv_obj_center(label(button, i ? "+" : "-", 0, 0, body_font(), TEXT));
+        if (lv_group_get_default()) lv_group_add_obj(lv_group_get_default(), button);
+    }
+    settings_message = label(settings_overlay, "", 32, 646, small_font(), MUTED);
     lv_obj_set_width(settings_message, px(656));
     lv_obj_add_flag(settings_message, LV_OBJ_FLAG_HIDDEN);
     settings_keyboard = lv_keyboard_create(settings_overlay);
@@ -1008,7 +1045,14 @@ static void refresh(lv_timer_t *timer)
     char text[128];
     panel_master_snapshot_t master;
     panel_master_snapshot(&master);
-    if (settings_icon) lv_obj_set_style_text_color(settings_icon, lv_color_hex(master.master ? HEAT : TEXT), 0);
+    if (settings_icon) {
+        lv_color_t color = lv_color_hex(master.master ? HEAT : TEXT);
+        lv_obj_set_style_text_color(settings_icon, color, 0);
+        lv_obj_set_style_text_color(details_icon, color, 0);
+        bool multiple = master.online_count > 1;
+        if (multiple) lv_label_set_text_fmt(panel_count, "%u", master.online_count);
+        lv_obj_set_flag(panel_count, LV_OBJ_FLAG_HIDDEN, !multiple);
+    }
     refresh_sensor_options();
     panel_room_control_input_t room;
     panel_room_control_input(&room);
@@ -1215,8 +1259,8 @@ static void screen_deleted(lv_event_t *event)
     memset(home_power_buttons, 0, sizeof(home_power_buttons));
     mqtt_overlay = mqtt_mode = mqtt_address = mqtt_address_label = NULL;
     mqtt_message = mqtt_keyboard = mqtt_description = NULL;
-    settings_icon = NULL;
-    settings_host = settings_message = settings_keyboard = settings_sensor = settings_target = NULL;
+    settings_icon = details_icon = panel_count = NULL;
+    settings_host = settings_message = settings_keyboard = settings_sensor = settings_target = powerful_threshold_value = NULL;
     details_overlay = NULL;
     details_status = NULL;
 }
@@ -1236,8 +1280,8 @@ void panel_gui_start(void)
     memset(home_power_buttons, 0, sizeof(home_power_buttons));
     mqtt_overlay = mqtt_mode = mqtt_address = mqtt_address_label = NULL;
     mqtt_message = mqtt_keyboard = mqtt_description = NULL;
-    settings_icon = NULL;
-    settings_host = settings_message = settings_keyboard = settings_sensor = settings_target = NULL;
+    settings_icon = details_icon = panel_count = NULL;
+    settings_host = settings_message = settings_keyboard = settings_sensor = settings_target = powerful_threshold_value = NULL;
     details_overlay = NULL;
     details_status = NULL;
     lv_obj_t *screen = lv_screen_active();
@@ -1256,6 +1300,7 @@ void panel_gui_start(void)
     lv_obj_t *list = label(details, LV_SYMBOL_LIST, 0, 0,
                           compact ? &lv_font_montserrat_20 : &lv_font_montserrat_26, TEXT);
     lv_obj_center(list);
+    details_icon = list;
     lv_obj_t *settings = box(screen, 620, 52, 68, 60, CARD, 18);
     lv_obj_add_flag(settings, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_set_style_bg_color(settings, lv_color_hex(BORDER), LV_STATE_PRESSED);
@@ -1264,6 +1309,8 @@ void panel_gui_start(void)
                           compact ? &lv_font_montserrat_20 : &lv_font_montserrat_26, TEXT);
     lv_obj_center(gear);
     settings_icon = gear;
+    panel_count = label(settings, "", 0, 0, &lv_font_montserrat_12, TEXT);
+    lv_obj_align(panel_count, LV_ALIGN_TOP_RIGHT, -px(7), px(3));
 
     fault_label = label(screen, "", 32, 104, small_font(), 0xF18B86);
     compressor_label = label(screen, "Compressor -- Hz", 32, 130, small_font(), MUTED);

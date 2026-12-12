@@ -5,6 +5,7 @@
 
 typedef struct {
     bool master;
+    unsigned online_count;
     uint64_t generation;
     char self[33], owner[33];
 } panel_master_snapshot_t;
@@ -18,7 +19,10 @@ bool panel_master_can_heat(void);
 /* Network lifecycle: call on the service worker, never the GUI thread. */
 void panel_master_tick(const char *host, int port);
 void panel_master_stop(void);
-void panel_master_receive(const char *topic, const void *payload, size_t length);
+/* Presence uses the regular MQTT connection, independent of the CV lease. */
+void panel_presence_tick(void);
+void panel_presence_reset(void);
+void panel_master_receive(const char *topic, const void *payload, size_t length, bool retained);
 /* The fixed-ID ownership connection sends CV and autonomous tank commands. */
 bool panel_master_queue_cv(const char *topic, const char *payload,
                            uint64_t deadline_ms, uint64_t mqtt_generation);

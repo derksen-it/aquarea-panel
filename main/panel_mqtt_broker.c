@@ -72,7 +72,7 @@ void panel_mqtt_received(const char *client, const char *topic, const void *data
              topic_length > TOPIC_LOG_LIMIT ? " [topic truncated]" : "",
              client_length > CLIENT_LOG_LIMIT ? " [client truncated]" : "");
     if (length >= 0) {
-        panel_master_receive(topic, data, (size_t)length);
+        panel_master_receive(topic, data, (size_t)length, retain != 0);
         /* Internal publishers set retain on live messages too. */
         panel_heishamon_receive_mqtt(topic, data, (size_t)length, panel_now_ms(), external && retain);
     }

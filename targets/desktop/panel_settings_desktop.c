@@ -156,6 +156,9 @@ bool panel_settings_dhw_save(const char *value) { return storage_save(value, "dh
 bool panel_settings_tank_load(char *value, size_t capacity) { return storage_load(value, capacity, "tank_target", ".tank"); }
 bool panel_settings_tank_save(const char *value) { return storage_save(value, "tank_target", ".tank"); }
 
+bool panel_settings_powerful_load(char *value, size_t capacity) { return storage_load(value, capacity, "powerful_delta", ".boost"); }
+bool panel_settings_powerful_save(const char *value) { return storage_save(value, "powerful_delta", ".boost"); }
+
 bool panel_settings_network_ready(void) { return true; }
 
 typedef struct { char *body; size_t length, capacity; } response_t;

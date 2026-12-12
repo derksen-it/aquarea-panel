@@ -60,7 +60,7 @@ int main(void) {
         panel_room_control_input(&room);
         panel_master_snapshot_t master;
         panel_master_snapshot(&master);
-        printf("STATE {\"ok\":%s,\"external\":%s,\"live\":%s,\"flow_known\":%s,\"flow\":%.1f,\"available\":%s,\"busy\":%s,\"message\":\"%s\",\"room_known\":%s,\"room\":%.1f,\"target_known\":%s,\"target\":%.1f,\"tank_ui\":%d,\"tank_ui_known\":%s,\"tank_pump\":%.0f,\"master\":%s,\"id\":\"%s\",\"owner\":\"%s\"}\n",
+        printf("STATE {\"ok\":%s,\"external\":%s,\"live\":%s,\"flow_known\":%s,\"flow\":%.1f,\"available\":%s,\"busy\":%s,\"message\":\"%s\",\"room_known\":%s,\"room\":%.1f,\"target_known\":%s,\"target\":%.1f,\"tank_ui\":%d,\"tank_ui_known\":%s,\"tank_pump\":%.0f,\"master\":%s,\"panels\":%u,\"id\":\"%s\",\"owner\":\"%s\"}\n",
           ok ? "true" : "false", settings.mqtt_external ? "true" : "false",
           model.mqtt_status == PANEL_HM_LIVE ? "true" : "false",
           model.fields[PANEL_HM_FLOW_TEMP].known ? "true" : "false", (double)model.fields[PANEL_HM_FLOW_TEMP].value,
@@ -68,7 +68,7 @@ int main(void) {
           room.temperature.known ? "true" : "false", (double)room.temperature.value,
           room.target.known ? "true" : "false", (double)room.target.value,
           control.tank_target, control.tank_target_known ? "true" : "false", (double)model.fields[PANEL_HM_TANK_TARGET].value,
-          master.master ? "true" : "false", master.self, master.owner);
+          master.master ? "true" : "false", master.online_count, master.self, master.owner);
     }
     panel_mqtt_service_stop();
     pthread_join(thread, NULL);
@@ -431,7 +431,8 @@ class ServiceTests(unittest.TestCase):
         self.assertFalse(listening(self.local_port))
         time.sleep(.2)
         while not messages.empty():
-            self.assertEqual(messages.get_nowait().topic, 'aquarea_panel/service_test/cv_master',
+            self.assertIn(messages.get_nowait().topic, ('aquarea_panel/service_test/cv_master',
+                                                        'aquarea_panel/service_test/presence'),
                              'Receiving retained state must not echo or publish commands')
 
     def test_large_retained_startup_burst_does_not_trigger_reconnects(self):
@@ -468,6 +469,7 @@ class ServiceTests(unittest.TestCase):
         first_id = self.command(first)['id']
         second = self.start_service()
         self.until(lambda: self.command(second)['master'] and not self.command(first)['master'])
+        self.until(lambda: self.command(first)['panels'] == self.command(second)['panels'] == 2)
         self.assertNotEqual(first_id, self.command(second)['id'])
         self.until(lambda: self.command(first)['owner'] == self.command(second)['id'])
         self.assertFalse(self.command(first, 'heating 3')['ok'], 'Follower must not switch CV')
@@ -489,6 +491,7 @@ class ServiceTests(unittest.TestCase):
         second.terminate()
         second.wait(timeout=5)
         self.until(lambda: self.command(first)['master'], timeout=20)
+        self.assertEqual(self.command(first)['panels'], 1)
         self.assertTrue(self.command(first, 'heating 4')['ok'])
         self.assertEqual(commands.get(timeout=3).payload, b'4')
 
@@ -519,6 +522,34 @@ class ServiceTests(unittest.TestCase):
         command = 'TX COMMAND topic="service_test/commands/SetOperationMode"'
         self.assertEqual(self.service_logs[first.pid].read_text().count(command), 1)
         self.assertEqual(self.service_logs[second.pid].read_text().count(command), 1)
+
+    def test_powerful_only_for_live_target_changes(self):
+        external = self.start_broker()
+        observer, commands = self.connect(external)
+        for topic, value in (("Z1_Sensor_Settings", "0"), ("Operating_Mode_State", "4"),
+                             ("Heatpump_State", "1"), ("Defrosting_State", "0"), ("Powerful_Mode_Time", "0")):
+            self.feedback(observer, "main/" + topic, value)
+        sensor, target = 'sensors/service_room/temperature', 'thermostat/service_room/target_temperature'
+        for topic, value in ((sensor, '19'), (target, '21')):
+            observer.publish(topic, value, qos=1, retain=True).wait_for_publish(3)
+        self.path.with_suffix('.conf.mqtt').write_text(f'aquarea-settings-v1\nmqtt=external 127.0.0.1:{external}\n')
+        self.path.with_suffix('.conf.room').write_text(f'aquarea-settings-v1\nroom_sensor={sensor}\n')
+        self.path.with_suffix('.conf.listen').write_text(f'aquarea-settings-v1\ntarget_topic={target}\n')
+        service = self.start_service()
+        self.until(lambda: self.command(service)['master'] and self.command(service)['target_known'])
+        observer.publish(target, '20', qos=1, retain=True).wait_for_publish(3)
+        self.until(lambda: self.command(service)['target'] == 20)
+        time.sleep(.2)
+        self.assertTrue(commands.empty())
+        observer.publish(target, '20.5', qos=1, retain=True).wait_for_publish(3)
+        message = commands.get(timeout=3)
+        self.assertEqual((message.topic, message.payload), ('service_test/commands/SetPowerfulMode', b'3'))
+        self.feedback(observer, 'main/Powerful_Mode_Time', '3')
+        self.until(lambda: not self.command(service)['busy'])
+        self.feedback(observer, 'main/Powerful_Mode_Time', '0')
+        observer.publish(target, '20.5', qos=1, retain=True).wait_for_publish(3)
+        time.sleep(.2)
+        self.assertTrue(commands.empty())
 
     def test_internal_thermostat_uses_only_zone_setpoints(self):
         external = self.start_broker()
@@ -557,6 +588,7 @@ class ServiceTests(unittest.TestCase):
             f'aquarea-settings-v1\nmqtt=external 127.0.0.1:{self.local_port}\n')
         follower = self.start_service()
         self.until(lambda: self.command(follower)['master'] and not self.command(host)['master'])
+        self.until(lambda: self.command(host)['panels'] == self.command(follower)['panels'] == 2)
         self.assertFalse(self.command(host)['external'])
         self.assertTrue(self.command(follower)['external'])
         self.assertTrue(listening(self.local_port), 'Master handover must keep the shared broker running')
@@ -571,11 +603,13 @@ class ServiceTests(unittest.TestCase):
             self.until(lambda: self.command(panel)['master'])
             self.until(lambda: all(not self.command(old)['master'] for old in panels))
             panels.append(panel)
+        self.until(lambda: all(self.command(panel)['panels'] == 4 for panel in panels))
         panels[-1].terminate()
         panels[-1].wait(timeout=5)
         remaining = panels[:-1]
         self.until(lambda: sum(self.command(panel)['master'] for panel in remaining) == 1, timeout=20)
         time.sleep(1)
+        self.assertTrue(all(self.command(panel)['panels'] == 3 for panel in remaining))
         winners = [panel for panel in remaining if self.command(panel)['master']]
         self.assertEqual(len(winners), 1)
         owner = self.command(winners[0])['id']

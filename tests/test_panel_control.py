@@ -51,6 +51,7 @@ int main(void) {
         char topic[128];
         if (sscanf(line, "room %127s", topic) == 1) ok = panel_room_select(topic);
         if (sscanf(line, "listen %127s", topic) == 1) ok = panel_target_select(topic);
+        if (sscanf(line, "threshold %d", &value) == 1) panel_room_set_powerful_threshold(value);
         if (sscanf(line, "target %d", &value) == 1) panel_target_local(value);
         if (sscanf(line, "restore %d", &value) == 1) panel_target_restore_local(value, true);
         if (!strncmp(line, "unknown_target", 14)) panel_target_restore_local(0, false);
@@ -313,8 +314,43 @@ class ControlTest(unittest.TestCase):
         self.wait(lambda state: not state["busy"])
         self.command("target 280")
         self.assertEqual(self.messages.get(timeout=3).payload, b"30")
+        self.assert_no_commands()
         self.feedback("Z1_Heat_Request_Temp", "30")
-        self.wait(lambda state: not state["busy"])
+        self.confirm_powerful()
+        self.assert_no_commands()
+
+    def confirm_powerful(self):
+        message = self.messages.get(timeout=3)
+        self.assertEqual((message.topic, message.payload, message.qos, message.retain),
+                         ("panel_test/commands/SetPowerfulMode", b"3", 0, False))
+        self.feedback("Powerful_Mode_Time", "0")
+        self.assertTrue(self.command()["busy"])
+        self.feedback("Powerful_Mode_Time", "3")
+        self.wait(lambda state: not state["busy"] and "Confirmed" in state["message"])
+
+    def test_powerful_only_on_changed_target_strictly_over_threshold(self):
+        self.feedback("Defrosting_State", "0")
+        self.command("restore 190")
+        self.command("room sensors/test_room/temperature")
+        self.room_temperature("19")
+        self.wait(lambda state: state["automatic"])
+        self.command("target 200")
+        self.assert_no_commands()
+        self.room_temperature("18.9")
+        self.command("target 200")
+        self.assert_no_commands()
+        self.room_temperature("19")
+        self.command("target 205")
+        self.confirm_powerful()
+        self.command("target 210")
+        self.assert_no_commands()
+        self.feedback("Powerful_Mode_Time", "0")
+        self.command("threshold 15")
+        self.room_temperature("19.1")
+        self.command("target 206")
+        self.assert_no_commands()
+        self.command("target 207")
+        self.confirm_powerful()
         self.assert_no_commands()
 
     def test_automatic_room_comparison_and_target_edits(self):

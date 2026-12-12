@@ -129,6 +129,8 @@ bool panel_target_topic_valid(const char *topic);
 bool panel_target_select(const char *topic);
 void panel_target_snapshot(panel_room_snapshot_t *snapshot);
 void panel_target_local(int tenths);
+#define PANEL_POWERFUL_THRESHOLD_DEFAULT 10
+void panel_room_set_powerful_threshold(int tenths);
 /* One explicit local edit for publication; incoming values never enqueue writes. */
 bool panel_target_take_publication(char *topic, size_t capacity, int *tenths);
 /* Restore a saved preference without overriding a selected MQTT target. */
@@ -136,6 +138,8 @@ void panel_target_restore_local(int tenths, bool known);
 typedef struct {
     panel_hm_reading_t temperature, target;
     uint64_t configuration_revision;
+    /* Nonzero only for a qualifying target edit, never a room reading alone. */
+    uint64_t powerful_edit;
 } panel_room_control_input_t;
 /* Atomic, compact view of the same selected room and effective UI target. */
 void panel_room_control_input(panel_room_control_input_t *input);

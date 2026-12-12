@@ -57,6 +57,9 @@ bool panel_settings_dhw_save(const char *value) { return storage_save(value, "dh
 bool panel_settings_tank_load(char *value, size_t capacity) { return storage_load(value, capacity, "tank_target"); }
 bool panel_settings_tank_save(const char *value) { return storage_save(value, "tank_target"); }
 
+bool panel_settings_powerful_load(char *value, size_t capacity) { return storage_load(value, capacity, "powerful_delta"); }
+bool panel_settings_powerful_save(const char *value) { return storage_save(value, "powerful_delta"); }
+
 bool panel_settings_network_ready(void) { return panel_wifi_state() == PANEL_WIFI_CONNECTED; }
 
 int panel_settings_http_get(const char *host, const char *path, char *body, size_t capacity)

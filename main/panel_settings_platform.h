@@ -25,3 +25,6 @@ bool panel_settings_dhw_save(const char *value);
 
 bool panel_settings_tank_load(char *value, size_t capacity);
 bool panel_settings_tank_save(const char *value);
+
+bool panel_settings_powerful_load(char *value, size_t capacity);
+bool panel_settings_powerful_save(const char *value);

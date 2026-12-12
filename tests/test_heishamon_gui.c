@@ -11,6 +11,7 @@
 #include "panel_settings.h"
 #include "panel_control.h"
 extern bool panel_master_test_allowed;
+extern unsigned panel_master_test_count;
 
 bool panel_mqtt_broker_publish_tank_goal(int value) { (void)value; return true; }
 /* GUI tests do not run a broker or send pump commands. */
@@ -262,11 +263,28 @@ int main(int argc, char **argv)
     }
     lv_obj_send_event(lv_obj_get_parent(find_text(screen, "Back")), LV_EVENT_CLICKED, NULL);
     assert(!find_text(screen, "Heat pump details"));
+    lv_obj_t *gear_icon = find_text(screen, LV_SYMBOL_SETTINGS);
+    lv_obj_t *settings_button = lv_obj_get_parent(gear_icon);
+    lv_obj_update_layout(settings_button);
+    int32_t icon_x = lv_obj_get_x(gear_icon), icon_y = lv_obj_get_y(gear_icon);
+    panel_master_test_count = 2;
+    refresh();
+    lv_obj_t *count_label = find_text(settings_button, "2");
+    assert(count_label && !lv_obj_has_flag(count_label, LV_OBJ_FLAG_HIDDEN));
+    lv_obj_update_layout(settings_button);
+    assert(lv_obj_get_x(gear_icon) == icon_x && lv_obj_get_y(gear_icon) == icon_y);
+    assert(lv_obj_get_x(count_label) > lv_obj_get_width(settings_button) / 2);
+    assert(lv_obj_get_y(count_label) < lv_obj_get_height(settings_button) / 4);
     if (argc == 3) {
         char path[512];
         snprintf(path, sizeof(path), "%s.home.bmp", argv[2]);
         screenshot(display, path);
     }
+    panel_master_test_count = 1;
+    refresh();
+    assert(lv_obj_has_flag(count_label, LV_OBJ_FLAG_HIDDEN));
+    lv_obj_update_layout(settings_button);
+    assert(lv_obj_get_x(gear_icon) == icon_x && lv_obj_get_y(gear_icon) == icon_y);
     assert(panel_heishamon_receive("sensors/living_room/temperature", "19.6", 4, panel_now_ms()));
     click_text(screen, "TANK");
     lv_obj_t *tank_settings = lv_obj_get_child(screen, -1);
@@ -292,6 +310,12 @@ int main(int argc, char **argv)
     }
     assert_back_position(overlay, size);
     assert(!find_text(overlay, "Prevent unnecessary tank heating"));
+    assert(find_text(overlay, "Powerful (90 min)") && find_text(overlay, "1.0 °C"));
+    tap_button(pointer, lv_obj_get_parent(find_text(overlay, "+")));
+    assert(find_text(overlay, "1.5 °C"));
+    tap_button(pointer, lv_obj_get_parent(find_text(overlay, "-")));
+    assert(find_text(overlay, "1.0 °C"));
+    click_text(overlay, "+");
     assert(!find_text(overlay, "Save"));
     lv_obj_t *dropdown = NULL;
     for (uint32_t i = 0; i < lv_obj_get_child_count(overlay); ++i) {
@@ -337,6 +361,7 @@ int main(int argc, char **argv)
     }
     panel_settings_init(); // Simulate reading the persisted address at startup.
     panel_settings_snapshot(&settings);
+    assert(settings.powerful_threshold_tenths == 15);
     assert(!strcmp(settings.host, "heishamon.local"));
     panel_control_snapshot(&saved_control);
     assert(saved_control.tank_control);
@@ -439,7 +464,7 @@ int main(int argc, char **argv)
     overlay = lv_obj_get_parent(find_text(screen, "HeishaMon IP / hostname"));
     input = find_type(overlay, &lv_textarea_class);
     dropdown = find_type(overlay, &lv_dropdown_class);
-    assert(input && dropdown);
+    assert(input && dropdown && find_text(overlay, "1.5 °C"));
     lv_textarea_set_text(input, "invalid/host");
     click_text(screen, "Back");
     assert(find_text(screen, "Settings") && !find_text(screen, "Unsaved changes"));
@@ -588,10 +613,16 @@ int main(int argc, char **argv)
     assert(!lv_obj_has_state(lv_obj_get_parent(find_text(expanded, "-1 K")), LV_STATE_DISABLED));
     panel_control_broker_stopped();
     lv_obj_t *settings_symbol = find_text(screen, LV_SYMBOL_SETTINGS);
+    lv_obj_t *list_symbol = find_text(screen, LV_SYMBOL_LIST);
+    assert(lv_color_eq(lv_obj_get_style_text_color(list_symbol, 0), lv_color_hex(0xF3AF73)));
     assert(lv_color_eq(lv_obj_get_style_text_color(settings_symbol, 0), lv_color_hex(0xF3AF73)));
     panel_master_test_allowed = false;
+    panel_master_test_count = 3;
     panel_control_broker_tick();
     refresh();
+    lv_obj_t *follower_count = find_text(lv_obj_get_parent(settings_symbol), "3");
+    assert(follower_count && !lv_obj_has_flag(follower_count, LV_OBJ_FLAG_HIDDEN));
+    assert(lv_color_eq(lv_obj_get_style_text_color(list_symbol, 0), lv_color_hex(0xF0F5F5)));
     assert(lv_color_eq(lv_obj_get_style_text_color(settings_symbol, 0), lv_color_hex(0xF0F5F5)));
     assert(!find_text(expanded, "CV follower") && !find_text(expanded, "CV master"));
     for (uint32_t i = 0; i < lv_obj_get_child_count(heating_card); ++i) {

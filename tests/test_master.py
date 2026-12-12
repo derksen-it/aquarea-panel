@@ -18,11 +18,19 @@ HARNESS = r'''
 #include <time.h>
 static uint64_t now_ms = 100;
 static bool ready, healthy = true;
-static int starts, sends;
+static int starts, sends, presence_sends;
+bool panel_mqtt_publish(const char *topic, const char *payload) {
+    assert(!strcmp(topic, "aquarea_panel/pump/presence"));
+    assert(strlen(payload) == 32);
+    ++presence_sends;
+    return true;
+}
 static int reported_mode = 3, sensor = 0;
 static float measured = 20.4f;
+static uint64_t powerful_edit;
 void panel_room_control_input(panel_room_control_input_t *input) {
     *input = (panel_room_control_input_t){
+        .powerful_edit = powerful_edit,
         .temperature = {.known = true, .value = measured},
         .target = {.known = true, .value = 20.5f}
     };
@@ -59,6 +67,7 @@ void panel_heishamon_snapshot(uint64_t now, panel_hm_snapshot_t *state) {
     state->fields[PANEL_HM_POWER_STATE].known = true;
     state->fields[PANEL_HM_POWER_STATE].value = reported_power;
     state->fields[PANEL_HM_TANK_TARGET].known = true;
+    state->fields[PANEL_HM_POWERFUL].known = true;
     state->fields[PANEL_HM_DEFROST].known = true;
     state->fields[PANEL_HM_DEFROST].value = defrost;
 }
@@ -109,12 +118,12 @@ int main(int argc, char **argv) {
     const char *peer = "online 11111111111111111111111111111111";
     for (unsigned i = 0; i < 20; ++i) {
         now_ms += 2000;
-        panel_master_receive("aquarea_panel/pump/cv_master", peer, strlen(peer));
+        panel_master_receive("aquarea_panel/pump/cv_master", peer, strlen(peer), false);
         panel_master_tick("fixture", 1883);
         assert(starts == 1 && !panel_master_can_heat() && sends == 1);
     }
     panel_master_stop(); // A normal data reconnect cannot steal from a live peer.
-    panel_master_receive("aquarea_panel/pump/cv_master", peer, strlen(peer));
+    panel_master_receive("aquarea_panel/pump/cv_master", peer, strlen(peer), false);
     panel_master_tick("fixture", 1883); assert(starts == 1);
     now_ms += 16000;
     panel_master_tick("fixture", 1883); assert(starts == 2 && panel_master_can_heat());
@@ -166,17 +175,57 @@ int main(int argc, char **argv) {
     expected_payload = "19";
     assert(panel_master_queue_cv(expected_command, "19", now_ms+15000, session));
     panel_master_tick("fixture", 1883); assert(sends == 4);
+    expected_command = "pump/commands/SetPowerfulMode"; expected_payload = "3";
+    assert(!panel_master_queue_cv(expected_command, "3", now_ms+15000, session));
+    measured = 19; powerful_edit = 1;
+    assert(!panel_master_queue_cv(expected_command, "2", now_ms+15000, session));
+    assert(panel_master_queue_cv(expected_command, "3", now_ms+15000, session));
+    powerful_edit = 2;
+    panel_master_tick("fixture", 1883); assert(sends == 4);
+    assert(panel_master_queue_cv(expected_command, "3", now_ms+15000, session));
+    defrost = true;
+    panel_master_tick("fixture", 1883); assert(sends == 4);
+    defrost = false;
+    assert(panel_master_queue_cv(expected_command, "3", now_ms+15000, session));
+    panel_master_tick("fixture", 1883); assert(sends == 5);
     uint64_t generation = state.generation;
     panel_master_stop();
     char own[48]; snprintf(own, sizeof(own), "online %s", state.self);
-    panel_master_receive("aquarea_panel/pump/cv_master", own, strlen(own));
+    panel_master_receive("aquarea_panel/pump/cv_master", own, strlen(own), false);
     assert(!panel_master_can_heat()); // A retained claim cannot grant authority.
-    panel_master_receive(NULL, peer, strlen(peer));
-    panel_master_receive("aquarea_panel/pump/cv_master", "online invalid", 14);
+    panel_master_receive(NULL, peer, strlen(peer), false);
+    panel_master_receive("aquarea_panel/pump/cv_master", "online invalid", 14, false);
     panel_master_join();
     panel_master_tick("fixture", 1883);
     panel_master_snapshot(&state);
     assert(starts == 3 && state.master && state.generation > generation);
+    const char *presence = "aquarea_panel/pump/presence";
+    const char *other = "0123456789abcdef0123456789abcdef";
+    panel_presence_tick();
+    panel_presence_tick();
+    assert(presence_sends == 1);
+    panel_master_receive(presence, state.self, 32, false);
+    panel_master_receive(presence, other, 32, true);
+    panel_master_receive(presence, other, 31, false);
+    panel_master_receive("aquarea_panel/other/presence", other, 32, false);
+    panel_master_snapshot(&state);
+    assert(state.online_count == 1);
+    panel_master_receive(presence, other, 32, false);
+    panel_master_receive(presence, other, 32, false);
+    panel_master_receive(presence, "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", 32, false);
+    panel_master_snapshot(&state);
+    assert(state.online_count == 3 && state.master);
+    now_ms += 6000;
+    panel_master_receive(presence, other, 32, false);
+    now_ms += 1000;
+    panel_master_snapshot(&state);
+    assert(state.online_count == 2);
+    panel_presence_reset();
+    panel_master_snapshot(&state);
+    assert(state.online_count == 0);
+    panel_presence_tick();
+    panel_master_snapshot(&state);
+    assert(state.online_count == 1 && presence_sends == 2);
     puts("Master state: takeover, reconnect, failover, validation and cancellation passed.");
 }
 '''
