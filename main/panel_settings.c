@@ -12,7 +12,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <time.h>
+#include <sys/socket.h>
 #include <arpa/inet.h>
 #ifdef ESP_PLATFORM
 #include "esp_pthread.h"
@@ -477,7 +477,6 @@ static void *settings_worker(void *argument)
     (void)argument;
     unsigned retry_seconds = 5, retry_version = 0;
     uint64_t retry_at = 0, tank_save_retry = 0;
-    const struct timespec delay = {.tv_nsec = 100000000};
     while (!panel_settings_cancelled()) {
         if (panel_now_ms() >= tank_save_retry) {
             int goal;
@@ -516,7 +515,7 @@ static void *settings_worker(void *argument)
             requested = false;
         }
         pthread_mutex_unlock(&mutex);
-        if (!run) { nanosleep(&delay, NULL); continue; }
+        if (!run) { panel_sleep_ms(100); continue; }
         if (version != retry_version) retry_seconds = 5;
         fetch_result_t result = fetch(host, version, force, wanted, ticket);
         pthread_mutex_lock(&mutex);

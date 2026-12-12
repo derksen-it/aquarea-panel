@@ -35,4 +35,5 @@ target_include_directories(${aquarea_mosquitto_lib} PRIVATE "${aquarea_main}")
 target_link_options(${aquarea_mosquitto_lib} INTERFACE "-Wl,--wrap=plugin__handle_tick")
 # Avoid the accessor also supplied by port/config.c.
 set_source_files_properties("${aquarea_mosquitto_dir}/mosquitto/src/plugin_public.c"
+    TARGET_DIRECTORY ${aquarea_mosquitto_lib}
     PROPERTIES COMPILE_DEFINITIONS mosquitto_client_username=aquarea_unused_plugin_username)

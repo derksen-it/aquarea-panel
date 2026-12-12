@@ -710,7 +710,7 @@ static void open_mqtt_settings(lv_event_t *event)
 
 static void display_powerful_threshold(int tenths)
 {
-    char text[16];
+    char text[24];
     snprintf(text, sizeof(text), "%d.%d °C", tenths / 10, tenths % 10);
     lv_label_set_text(powerful_threshold_value, text);
 }

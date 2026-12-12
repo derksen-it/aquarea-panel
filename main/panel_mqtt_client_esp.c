@@ -6,7 +6,6 @@
 #include <stdatomic.h>
 #include <stdio.h>
 #include <string.h>
-#include <time.h>
 
 static esp_mqtt_client_handle_t client;
 static atomic_bool connected, failed;
@@ -103,8 +102,7 @@ bool panel_mqtt_client_poll(void)
 {
     if (!client || atomic_load(&failed)) return false;
     /* ESP-MQTT receives on its own task; yield this service worker while idle. */
-    const struct timespec delay = {.tv_nsec = 50000000};
-    nanosleep(&delay, NULL);
+    panel_sleep_ms(50);
     return client && !atomic_load(&failed);
 }
 bool panel_mqtt_client_ready(void) { return client && atomic_load(&connected) && !atomic_load(&failed); }

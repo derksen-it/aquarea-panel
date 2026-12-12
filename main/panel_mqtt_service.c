@@ -12,7 +12,6 @@
 #include <pthread.h>
 #include <stdatomic.h>
 #include <stdio.h>
-#include <time.h>
 #ifdef ESP_PLATFORM
 #include "esp_pthread.h"
 #endif
@@ -23,8 +22,7 @@ static atomic_bool broker_failed;
 
 static void pause_worker(void)
 {
-    const struct timespec delay = {.tv_nsec = 50000000};
-    nanosleep(&delay, NULL);
+    panel_sleep_ms(50);
 }
 
 static bool current(void)
