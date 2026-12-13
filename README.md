@@ -755,10 +755,19 @@ The default build targets ARM64. For a 32-bit ARM tablet, run
 use `ANDROID_ABI=x86_64`. Each APK name includes its ABI.
 
 This is a locally signed debug APK. Keep a private backup of
-`build/android/debug.keystore` before cleaning the build directory.
+`~/Projects/etc/aquarea-panel/debug.keystore` outside the repository.
 Updates must use the same signing key to keep the existing installation
 and its app-private settings. The tablet uses Android app updates instead
 of the ESP32 firmware uploader.
+
+### Wireless installation
+
+Pair the tablet with ADB on the installing machine. Create
+`~/Projects/etc/aquarea-panel/tablet` with one line containing the wireless
+debugging address and the device serial separated by a space, for example
+`192.0.2.10:40000 EXAMPLE123`. Use the connection port shown on the
+Wireless debugging screen. Run `./install-android.sh` to build, verify the
+device serial, install and launch the app.
 
 ### Connect the tablet
 

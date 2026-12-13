@@ -13,20 +13,12 @@ concurrency: android-tablet
 jobs:
   test-and-install:
     if: github.ref == 'refs/heads/main'
-    runs-on: self-hosted
+    runs-on: [self-hosted, Linux, X64]
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-
-      - name: Locate local installation files
-        run: |
-          panel="${LOCAL_PANEL:-$HOME/Projects/git/esp32/aquarea-panel}"
-          test -x "$panel/install-android.sh"
-          test -r "$panel/build/android/debug.keystore"
-          echo "PANEL_DIR=$panel" >> "$GITHUB_ENV"
-          echo "IDF_PATH=${IDF_PATH:-$panel/../esp-idf}" >> "$GITHUB_ENV"
 
       - name: Build desktop and prepare tests
         run: |
@@ -36,6 +28,7 @@ jobs:
 
       - name: Run all tests
         run: |
+          export IDF_PATH="${IDF_PATH:-$HOME/esp-idf}"
           failed=0
           for test in tests/test_*.py; do
             echo "::group::$test"
@@ -46,7 +39,6 @@ jobs:
 
       - name: Build, install and launch on the tablet
         run: |
-          cp "$PANEL_DIR/install-android.sh" .
-          mkdir -p build/android
-          ln -s "$PANEL_DIR/build/android/debug.keystore" build/android/debug.keystore
+          key="$HOME/Projects/etc/aquarea-panel/debug.keystore"
+          test -s "$key" || { echo "::error::Missing signing key at $key"; exit 1; }
           ./install-android.sh

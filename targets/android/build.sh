@@ -49,9 +49,9 @@ cp "$deps/desktop_mosquitto-src"/{LICENSE.txt,edl-v10,epl-v20} assets/licenses/
 cp "$deps/desktop_mosquitto-src/mosquitto/NOTICE.md" assets/licenses/Mosquitto.md
 zip -q unsigned.apk classes.dex "lib/$abi/libpanel.so" "lib/$abi/libaquarea_mqtt_client.so" assets/licenses/*
 "$tools/zipalign" -f -P 16 4 unsigned.apk aligned.apk
-key="$out/debug.keystore"
+key="$HOME/Projects/etc/aquarea-panel/debug.keystore"
 if [[ ! -f "$key" ]]; then
-    (umask 077; keytool -genkeypair -keystore "$key" -alias androiddebugkey \
+    (umask 077; mkdir -p "$(dirname "$key")"; keytool -genkeypair -keystore "$key" -alias androiddebugkey \
         -storepass android -keypass android -dname "CN=Aquarea Panel Debug" \
         -keyalg RSA -keysize 2048 -validity 10000)
 fi

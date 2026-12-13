@@ -419,8 +419,9 @@ context in future sessions; later user instructions take precedence.
 
 ## Android tablet target
 
-- Build with `./build.sh android`. Keep native builds, the signing key and
-  APKs under ignored `build/android/`. Never commit signing material.
+- Build with `./build.sh android`. Keep native builds and APKs under
+  ignored `build/android/`. Store the signing key and tablet configuration
+  in `$HOME/Projects/etc/aquarea-panel/`. Never commit signing material.
   Use the SDK and NDK directly. Android does not depend on SDL or ESP-IDF.
 - Share the panel UI, controls, MQTT service, lease, settings and
   desktop POSIX adapters. Keep Android eligible for CV master. Build with
