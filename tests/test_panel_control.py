@@ -24,6 +24,11 @@ HARNESS = r'''
 #define _POSIX_C_SOURCE 200809L
 #include "panel_control.h"
 #include "panel_heishamon.h"
+#include "panel_settings.h"
+void panel_settings_sync_receive(const char *topic, const void *payload, size_t length, bool replay)
+{ (void)topic; (void)payload; (void)length; (void)replay; }
+void panel_settings_sync_tick(bool master, bool (*publish)(const char *, const char *))
+{ (void)master; (void)publish; }
 #include "panel_mqtt_broker.h"
 #include <pthread.h>
 #include <stdio.h>
@@ -371,20 +376,20 @@ class ControlTest(unittest.TestCase):
 
     def test_automatic_mqtt_target_and_invalid_inputs(self):
         self.enable_room_control()
-        self.command("listen thermostat/test_room/target_temperature")
+        self.command("listen sensors/test_room/target_temperature")
         self.assertFalse(self.command()["automatic"])
         self.room_temperature("21")
         self.assert_no_commands()  # No fallback to the saved target with a listen topic selected.
-        self.client.publish("thermostat/test_room/target_temperature", "20", qos=1).wait_for_publish(3)
+        self.client.publish("sensors/test_room/target_temperature", "20", qos=1).wait_for_publish(3)
         self.automatic_mode(3)
-        self.client.publish("thermostat/test_room/target_temperature", "22", qos=1).wait_for_publish(3)
+        self.client.publish("sensors/test_room/target_temperature", "22", qos=1).wait_for_publish(3)
         self.automatic_mode(4)
-        self.client.publish("thermostat/test_room/target_temperature", "bad", qos=1).wait_for_publish(3)
+        self.client.publish("sensors/test_room/target_temperature", "bad", qos=1).wait_for_publish(3)
         self.room_temperature("30")
         self.assertFalse(self.command()["automatic"])
         self.assert_no_commands()
         self.room_temperature("bad")
-        self.client.publish("thermostat/test_room/target_temperature", "20", qos=1).wait_for_publish(3)
+        self.client.publish("sensors/test_room/target_temperature", "20", qos=1).wait_for_publish(3)
         self.wait(lambda state: not state["automatic"])
         self.assert_no_commands()
 
@@ -490,7 +495,7 @@ class ControlTest(unittest.TestCase):
         self.assert_no_commands()
 
     def test_room_target_topic_is_published_locally_and_never_echoes_received_values(self):
-        topic = "thermostat/test_room/target_temperature"
+        topic = "sensors/test_room/target_temperature"
         _, updates = self.connect(topic=topic)
         self.command("listen " + topic)
         self.client.publish(topic, "21.6", qos=1, retain=True).wait_for_publish(3)

@@ -57,6 +57,15 @@ int main(void) {
         command[strcspn(command, "\n")] = 0;
         bool ok = true;
         if (!strcmp(command, "start")) ok = panel_settings_start();
+        else if (!strncmp(command, "reading ", 8)) {
+            char *payload = strchr(command + 8, ' ');
+            if (!payload) ok = false;
+            else {
+                *payload++ = 0;
+                ok = panel_heishamon_receive(command + 8, payload, strlen(payload), panel_now_ms());
+            }
+        }
+        else if (!strcmp(command, "lost")) panel_heishamon_transport_lost();
         else if (!strncmp(command, "goal_mqtt ", 10)) {
             char topic[160]; panel_tank_goal_topic(topic, sizeof(topic));
             ok = panel_heishamon_receive(topic, command + 10, strlen(command + 10), panel_now_ms());
@@ -99,6 +108,7 @@ int main(void) {
         panel_room_snapshot_t room;
         panel_room_snapshot(panel_now_ms(), &room);
         cJSON_AddStringToObject(root, "room_topic", room.selected);
+        cJSON_AddBoolToObject(root, "measured", room.temperature.known);
         panel_target_snapshot(&room);
         cJSON_AddStringToObject(root, "listen_topic", room.selected);
         cJSON_AddBoolToObject(root, "room_known", room.temperature.known);
@@ -359,16 +369,52 @@ class SettingsTest(unittest.TestCase):
         server.host = f"127.0.0.1:{server.server_port}"
         return server
 
+    def test_only_changed_selected_target_survives_restart(self):
+        probe = self.probe()
+        target = "sensors/office/target_temperature"
+        sensor = "sensors/office/temperature"
+        self.command(probe, "target 190")
+        self.command(probe, "room " + sensor)
+        self.command(probe, "listen " + target)
+        self.command(probe, "start")
+        self.command(probe, "reading " + sensor + " 18.2")
+        self.command(probe, "reading " + target + " 21.6")
+        self.command(probe, "stop")
+        path = Path(str(self.path) + ".listen")
+        saved = path.stat().st_mtime_ns
+        restored = self.probe()
+        state = self.command(restored, "lost")
+        self.assertEqual(state["target"], 216)
+        self.assertFalse(state["measured"])
+        self.command(restored, "start")
+        self.command(restored, "reading " + target + " 21.60")
+        self.command(restored, "reading sensors/other/target_temperature 25")
+        self.assertFalse(self.command(restored, "reading " + target + " bad")["target_set"])
+        self.command(restored, "stop")
+        self.assertEqual(path.stat().st_mtime_ns, saved)
+        self.assertEqual(self.command(self.probe())["target"], 216)
+        self.command(restored, "listen sensors/bedroom/target_temperature")
+        self.assertFalse(self.command(self.probe())["target_set"])
+        self.assertEqual(self.command(restored, "listen ")["target"], 190)
+
+    def test_legacy_target_selection(self):
+        path = Path(str(self.path) + ".listen")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("aquarea-settings-v1\ntarget_topic=thermostat/office/target_temperature\n")
+        probe = self.probe()
+        self.assertEqual(self.command(probe)["listen_topic"], "sensors/office/target_temperature")
+        self.assertFalse(self.command(probe, "listen thermostat/office/target_temperature")["ok"])
+
     def test_target_listen_topic(self):
         probe = self.probe()
-        topic = "thermostat/living_room/target_temperature"
+        topic = "sensors/living_room/target_temperature"
         self.assertTrue(self.command(probe, "listen " + topic)["ok"])
         self.assertEqual(self.command(self.probe())["listen_topic"], topic)
-        self.assertFalse(self.command(probe, "listen thermostat/+/target_temperature")["ok"])
+        self.assertFalse(self.command(probe, "listen sensors/+/target_temperature")["ok"])
         self.assertEqual(self.command(probe)["listen_topic"], topic)
         self.assertTrue(self.command(probe, "listen ")["ok"])
         self.assertEqual(self.command(self.probe())["listen_topic"], "")
-        for data in (b"thermostat/a/target_temperature\x00junk", b"thermostat/a/target_temperature\nextra", b"x" * 500):
+        for data in (b"sensors/a/target_temperature\x00junk", b"sensors/a/target_temperature\nextra", b"x" * 500):
             Path(str(self.path) + ".listen").write_bytes(b"aquarea-settings-v1\ntarget_topic=" + data + b"\n")
             self.assertEqual(self.command(self.probe())["listen_topic"], "")
 

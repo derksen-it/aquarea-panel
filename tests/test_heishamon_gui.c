@@ -13,6 +13,7 @@
 extern bool panel_master_test_allowed;
 extern unsigned panel_master_test_count;
 
+bool panel_mqtt_broker_publish_prevention(bool enabled) { (void)enabled; return true; }
 bool panel_mqtt_broker_publish_tank_goal(int value) { (void)value; return true; }
 /* GUI tests do not run a broker or send pump commands. */
 bool panel_mqtt_broker_publish_command(const char *topic, const char *payload,
@@ -511,9 +512,9 @@ int main(int argc, char **argv)
     refresh();
     assert(find_text(screen, "MQTT offline"));
     // Discover, select and follow an external thermostat target.
-    const char *listen = "thermostat/living_room/target_temperature";
+    const char *listen = "sensors/living_room/target_temperature";
     assert(panel_heishamon_receive(listen, "21.6", 4, panel_now_ms()));
-    assert(panel_heishamon_receive("thermostat/bedroom/target_temperature", "18", 2, panel_now_ms()));
+    assert(panel_heishamon_receive("sensors/bedroom/target_temperature", "18", 2, panel_now_ms()));
     gear = lv_obj_get_parent(find_text(screen, LV_SYMBOL_SETTINGS));
     lv_obj_send_event(gear, LV_EVENT_CLICKED, NULL);
     overlay = lv_obj_get_parent(find_text(screen, "Room target topic"));

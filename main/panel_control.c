@@ -90,9 +90,8 @@ static void remember_tank_failure(void)
     failed_tank.goal_revision = request.goal_revision;
 }
 
-void panel_control_set_tank_control(bool enabled)
+static void apply_tank_control(bool enabled)
 {
-    pthread_mutex_lock(&mutex);
     bool changed = tank_control_enabled != enabled;
     tank_control_enabled = enabled;
     if (changed) {
@@ -102,6 +101,12 @@ void panel_control_set_tank_control(bool enabled)
         if (request.phase != CV_IDLE && request.owned && request.action == PANEL_CV_TANK_TARGET) request.phase = CV_IDLE;
         if (!enabled) restore_goal = true;
     }
+}
+
+void panel_control_set_tank_control(bool enabled)
+{
+    pthread_mutex_lock(&mutex);
+    apply_tank_control(enabled);
     pthread_mutex_unlock(&mutex);
 }
 
@@ -659,12 +664,33 @@ void panel_control_broker_tick(void)
 {
     panel_presence_tick();
     pthread_mutex_lock(&mutex);
-    if (!request.available) discard_powerful_edit();
+    static uint64_t seed_after, retry_after;
+    uint64_t now = panel_now_ms();
+    if (!request.available) {
+        discard_powerful_edit();
+        seed_after = now + 2000;
+        retry_after = 0;
+    }
+    /* Give retained delivery time to arrive before seeding an empty broker. */
+    bool enabled, publish;
+    bool seed = now >= seed_after && panel_master_can_heat();
+    if (panel_prevention_get(&enabled, &publish, seed)) {
+        apply_tank_control(enabled);
+        if (publish && now >= retry_after) {
+            if (panel_mqtt_broker_publish_prevention(enabled)) panel_prevention_published(enabled);
+            else retry_after = now + 5000;
+        }
+    }
     request.available = true;
     char target_topic[PANEL_ROOM_TOPIC_MAX + 1];
     int target_tenths;
     if (panel_target_take_publication(target_topic, sizeof(target_topic), &target_tenths))
         panel_mqtt_broker_publish_target(target_topic, target_tenths);
+    else if (seed && now >= retry_after && panel_target_seed(target_topic, &target_tenths)) {
+        if (panel_mqtt_broker_publish_target(target_topic, target_tenths))
+            panel_target_seeded(target_topic, target_tenths);
+        else retry_after = now + 5000;
+    }
     panel_hm_snapshot_t view;
     panel_heishamon_snapshot(panel_now_ms(), &view);
     if (room_power_off_owned) {
@@ -695,8 +721,9 @@ void panel_control_broker_tick(void)
     prepare_powerful(&view);
     prepare_tank_control(&view);
     int goal; uint64_t goal_version;
-    if (view.mqtt_status == PANEL_HM_LIVE && panel_now_ms() >= goal_retry_ms &&
-        panel_tank_goal_publication(&goal, &goal_version)) {
+    if (now >= goal_retry_ms &&
+        (panel_tank_goal_publication(&goal, &goal_version) ||
+         (seed && panel_tank_goal_seed(&goal, &goal_version)))) {
         if (panel_mqtt_broker_publish_tank_goal(goal)) panel_tank_goal_published(goal_version);
         else goal_retry_ms = panel_now_ms() + 5000;
     }

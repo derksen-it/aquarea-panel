@@ -92,17 +92,16 @@ static void on_connect(struct mosquitto *connection, void *argument, int result)
 {
     (void)argument;
     if (result) { fprintf(stderr, "External MQTT CONNECT rejected (%d)\n", result); failed = true; return; }
+    char topic[128];
+    snprintf(topic, sizeof(topic), "aquarea_panel/%s/#", pump_prefix);
+    if (mosquitto_subscribe(connection, NULL, topic, 0)) failed = true;
     const char *suffixes[] = {"main/#", "extra/#", "LWT"};
     for (unsigned i = 0; i < 3; ++i) {
-        char topic[128];
         snprintf(topic, sizeof(topic), "%s/%s", pump_prefix, suffixes[i]);
         if (mosquitto_subscribe(connection, NULL, topic, 0)) failed = true;
     }
     if (mosquitto_subscribe(connection, NULL, "sensors/+/temperature", 0) ||
-        mosquitto_subscribe(connection, NULL, "thermostat/+/target_temperature", 0)) failed = true;
-    char topic[128];
-    snprintf(topic, sizeof(topic), "aquarea_panel/%s/#", pump_prefix);
-    if (mosquitto_subscribe(connection, NULL, topic, 0)) failed = true;
+        mosquitto_subscribe(connection, NULL, "sensors/+/target_temperature", 0)) failed = true;
 }
 
 static void on_subscribe(struct mosquitto *connection, void *argument, int mid, int count, const int *granted)

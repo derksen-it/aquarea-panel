@@ -17,6 +17,10 @@ typedef struct {
  * HTTP and MQTT values share panel_heishamon; no parameter cache lives here. */
 void panel_settings_init(void);
 bool panel_settings_start(void);
+/* Retained preferences on the same connection as pump telemetry. */
+void panel_settings_sync_begin(void);
+void panel_settings_sync_receive(const char *topic, const void *payload, size_t length, bool replay);
+void panel_settings_sync_tick(bool master, bool (*publish)(const char *, const char *));
 void panel_settings_stop(void);
 bool panel_settings_save_host(const char *host);
 void panel_settings_reload(void);
@@ -39,7 +43,7 @@ bool panel_settings_save_room_target(int tenths);
 #define PANEL_POWERFUL_THRESHOLD_MAX (PANEL_ROOM_TARGET_MAX - PANEL_ROOM_TARGET_MIN)
 bool panel_settings_save_powerful_threshold(int tenths);
 
-/* Empty keeps the room target local; otherwise receive and publish on this topic. */
+/* Empty selects the shared panel setpoint instead of an external sensor topic. */
 bool panel_settings_save_target_topic(const char *topic);
 
 /* Independent tank target regulation; default disabled. */

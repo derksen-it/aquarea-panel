@@ -77,6 +77,7 @@ int esp_mqtt_client_register_event(void *client, int id, event_callback_t functi
 { (void)client; (void)id; (void)argument; callback = function; return 0; }
 int esp_mqtt_client_start(void *client) { (void)client; return 0; }
 int esp_mqtt_client_subscribe(void *client, const char *topic, int qos) {
+    if (strstr(topic, "target_temperature")) assert(!strcmp(topic, "sensors/+/target_temperature"));
     (void)client; assert(qos == 0 && !strstr(topic, "commands")); ++subscriptions; return subscriptions;
 }
 int esp_mqtt_client_publish(void *client, const char *topic, const char *payload, int length, int qos, int retain) {
@@ -109,7 +110,7 @@ int main(void) {
     for (int i = 0; i < 6; ++i) event(MQTT_EVENT_SUBSCRIBED, &data);
     assert(panel_mqtt_client_ready() && panel_mqtt_client_poll());
     assert(panel_mqtt_client_publish("pump/commands/SetQuietMode", "1", false));
-    assert(panel_mqtt_client_publish("thermostat/room/target_temperature", "20.5", true));
+    assert(panel_mqtt_client_publish("sensors/room/target_temperature", "20.5", true));
     assert(publications == 2);
     data = (esp_mqtt_event_t){.topic = "pump/main/Main_Outlet_Temp", .topic_len = 26,
         .data = "33", .data_len = 2, .total_data_len = 4};

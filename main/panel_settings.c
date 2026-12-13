@@ -22,9 +22,12 @@
 static pthread_mutex_t mutex = PTHREAD_MUTEX_INITIALIZER;
 /* Serialize storage with the revision check, without holding the model lock during I/O. */
 static pthread_mutex_t tank_storage_mutex = PTHREAD_MUTEX_INITIALIZER;
+static pthread_mutex_t preference_mutex = PTHREAD_MUTEX_INITIALIZER;
+static int saved_shared_target;
+static bool saved_prevention;
 static pthread_t worker;
 static atomic_bool stopping;
-static bool started, requested;
+static bool started, requested, awaiting_host;
 static unsigned generation;
 static panel_settings_snapshot_t state;
 
@@ -90,17 +93,180 @@ static int load_powerful_threshold(void)
     return threshold_valid(tenths) ? tenths : PANEL_POWERFUL_THRESHOLD_DEFAULT;
 }
 
+/* The broker connection itself must always remain a local preference. */
+enum preference { HOST, SENSOR, TARGET_TOPIC, ROOM_TARGET, POWERFUL, PREF_COUNT };
+static const char *const keys[PREF_COUNT] = {
+    "heishamon", "room_sensor", "target_topic", "room_target", "powerful_delta"
+};
+static pthread_mutex_t sync_mutex = PTHREAD_MUTEX_INITIALIZER;
+static char sync_root[PANEL_HEISHAMON_PREFIX_MAX + 20];
+static uint64_t seed_after, retry_after;
+static struct preference_state {
+    char value[PANEL_ROOM_TOPIC_MAX + 1]; /* Normalized storage format, integer tenths for temperatures. */
+    bool received, pending, dirty;
+} prefs[PREF_COUNT];
+
+static bool store_preference(enum preference key, const char *value)
+{
+    switch (key) {
+    case HOST: return panel_settings_storage_save(value);
+    case SENSOR: return panel_settings_room_save(value);
+    case TARGET_TOPIC: return panel_settings_listen_save(value);
+    case ROOM_TARGET: return panel_settings_target_save(value);
+    case POWERFUL: return panel_settings_powerful_save(value);
+    default: return false;
+    }
+}
+
+/* Called with sync_mutex held. Incoming updates never enqueue a local edit. */
+static void apply_preference(enum preference key, const char *value, bool local, bool replay)
+{
+    struct preference_state *pref = &prefs[key];
+    bool changed = strcmp(pref->value, value) != 0;
+    if (!local) {
+        pref->received = true;
+        pref->pending = false;
+        if (!changed) return;
+    } else {
+        pref->pending = true;
+    }
+    strcpy(pref->value, value);
+    pref->dirty = !local;
+    switch (key) {
+    case HOST:
+        pthread_mutex_lock(&mutex);
+        awaiting_host = false;
+        strcpy(state.host, value);
+        ++generation;
+        panel_heishamon_clear_http();
+        requested = *value != 0;
+        snprintf(state.status, sizeof(state.status), "%s", *value ?
+                 "Saved; waiting to load settings" : "Saved; automatic reading disabled");
+        pthread_mutex_unlock(&mutex);
+        break;
+    case SENSOR: panel_room_select(value); break;
+    case TARGET_TOPIC: panel_target_select(value); break;
+    case ROOM_TARGET:
+        if (local) panel_target_local(atoi(value));
+        else panel_target_receive_local(atoi(value), replay);
+        break;
+    case POWERFUL:
+        pthread_mutex_lock(&mutex);
+        state.powerful_threshold_tenths = atoi(value);
+        pthread_mutex_unlock(&mutex);
+        panel_room_set_powerful_threshold(atoi(value));
+        break;
+    default: break;
+    }
+}
+
+static bool save_preference(enum preference key, const char *value)
+{
+    pthread_mutex_lock(&preference_mutex);
+    pthread_mutex_lock(&sync_mutex);
+    bool changed = strcmp(prefs[key].value, value) || prefs[key].dirty;
+    pthread_mutex_unlock(&sync_mutex);
+    bool ok = !changed || store_preference(key, value);
+    if (ok && (changed || key == ROOM_TARGET)) {
+        pthread_mutex_lock(&sync_mutex);
+        apply_preference(key, value, true, false);
+        if (key == TARGET_TOPIC) saved_shared_target = 0;
+        pthread_mutex_unlock(&sync_mutex);
+    }
+    pthread_mutex_unlock(&preference_mutex);
+    return ok;
+}
+
 bool panel_settings_save_powerful_threshold(int tenths)
 {
     if (!threshold_valid(tenths)) return false;
-    char text[8];
+    char text[16];
     snprintf(text, sizeof(text), "%d", tenths);
-    if (!panel_settings_powerful_save(text)) return false;
-    pthread_mutex_lock(&mutex);
-    state.powerful_threshold_tenths = tenths;
-    pthread_mutex_unlock(&mutex);
-    panel_room_set_powerful_threshold(tenths);
+    return save_preference(POWERFUL, text);
+}
+
+void panel_settings_sync_begin(void)
+{
+    pthread_mutex_lock(&sync_mutex);
+    seed_after = retry_after = 0;
+    for (unsigned i = 0; i < PREF_COUNT; ++i) prefs[i].received = false;
+    pthread_mutex_unlock(&sync_mutex);
+}
+
+/* Wire temperatures are decimal Celsius with at most one fractional digit. */
+static bool normalize_preference(enum preference key, const char *text, char *out)
+{
+    if (key == HOST || key == SENSOR || key == TARGET_TOPIC) {
+        if (!strcmp(text, "None")) { *out = 0; return true; }
+        if (key == HOST) return panel_settings_normalize_host(text, out, PANEL_SETTINGS_HOST_MAX + 1) && *out;
+        if (!(key == SENSOR ? panel_room_topic_valid(text) : panel_target_topic_valid(text))) return false;
+        strcpy(out, text);
+        return true;
+    }
+    size_t digits = strspn(text, "0123456789");
+    if (!digits || digits > 2) return false;
+    int tenths = atoi(text) * 10;
+    if (text[digits]) {
+        if (text[digits] != '.' || !isdigit((unsigned char)text[digits + 1]) || text[digits + 2]) return false;
+        tenths += text[digits + 1] - '0';
+    }
+    if (key == POWERFUL ? !threshold_valid(tenths) :
+        (tenths < PANEL_ROOM_TARGET_MIN || tenths > PANEL_ROOM_TARGET_MAX)) return false;
+    snprintf(out, PANEL_ROOM_TOPIC_MAX + 1, "%d", tenths);
     return true;
+}
+
+void panel_settings_sync_receive(const char *topic, const void *payload, size_t length, bool replay)
+{
+    if (!topic || !payload || !length || length > PANEL_ROOM_TOPIC_MAX || memchr(payload, 0, length)) return;
+    size_t root = strlen(sync_root);
+    if (!root || strncmp(topic, sync_root, root)) return;
+    for (unsigned i = 0; i < PREF_COUNT; ++i) {
+        if (strcmp(topic + root, keys[i])) continue;
+        char text[PANEL_ROOM_TOPIC_MAX + 1], normalized[PANEL_ROOM_TOPIC_MAX + 1];
+        memcpy(text, payload, length);
+        text[length] = 0;
+        if (!normalize_preference(i, text, normalized)) return;
+        pthread_mutex_lock(&sync_mutex);
+        if (!replay || (!prefs[i].received && !prefs[i].pending))
+            apply_preference(i, normalized, false, replay);
+        pthread_mutex_unlock(&sync_mutex);
+        return;
+    }
+}
+
+void panel_settings_sync_tick(bool master, bool (*publish)(const char *, const char *))
+{
+    uint64_t now = panel_now_ms();
+    if (!seed_after) {
+        seed_after = now + 2000;
+        pthread_mutex_lock(&mutex);
+        awaiting_host = false;
+        pthread_mutex_unlock(&mutex);
+    }
+    if (now < retry_after) return;
+    pthread_mutex_lock(&sync_mutex);
+    for (unsigned i = 0; i < PREF_COUNT; ++i) {
+        struct preference_state *pref = &prefs[i];
+        if (!pref->pending && (!master || now < seed_after || pref->received)) continue;
+        if (i == ROOM_TARGET && !*pref->value) continue;
+        char topic[sizeof(sync_root) + 32], value[sizeof(pref->value)], payload[sizeof(value)];
+        snprintf(topic, sizeof(topic), "%s%s", sync_root, keys[i]);
+        strcpy(value, pref->value);
+        if (i == POWERFUL || i == ROOM_TARGET) {
+            int tenths = atoi(value);
+            snprintf(payload, sizeof(payload), "%d.%d", tenths / 10, tenths % 10);
+        } else strcpy(payload, *value ? value : "None");
+        pthread_mutex_unlock(&sync_mutex);
+        bool sent = publish(topic, payload);
+        pthread_mutex_lock(&sync_mutex);
+        if (!sent) { retry_after = now + 5000; break; }
+        if (!strcmp(pref->value, value)) {
+            pref->received = true;
+            pref->pending = false;
+        }
+    }
+    pthread_mutex_unlock(&sync_mutex);
 }
 
 void panel_settings_init(void)
@@ -114,6 +280,8 @@ void panel_settings_init(void)
     panel_tank_goal_restore(tank_known && tank_value <= PANEL_TANK_TARGET_MAX ? tank_value : PANEL_TANK_TARGET_DEFAULT, true);
     char dhw[8] = "";
     bool dhw_enabled = panel_settings_dhw_load(dhw, sizeof(dhw)) && !strcmp(dhw, "1");
+    saved_prevention = dhw_enabled;
+    panel_prevention_set(dhw_enabled, false);
     panel_control_set_tank_control(dhw_enabled);
     char mqtt[144] = "", mqtt_host[PANEL_SETTINGS_HOST_MAX + 1];
     int mqtt_port;
@@ -133,9 +301,34 @@ void panel_settings_init(void)
     }
     target_valid &= target >= PANEL_ROOM_TARGET_MIN && target <= PANEL_ROOM_TARGET_MAX;
     panel_target_restore_local(target, target_valid);
-    char listen[PANEL_ROOM_TOPIC_MAX + 1] = "";
+    /* Keep the topic and its last valid target together in one atomic entry.
+     * Older entries contain only the topic. Topic names cannot contain spaces. */
+    char listen[PANEL_ROOM_TOPIC_MAX + 5] = "";
     bool listen_loaded = panel_settings_listen_load(listen, sizeof(listen));
-    panel_target_select(listen_loaded && (!*listen || panel_target_topic_valid(listen)) ? listen : "");
+    /* Preserve the selected room from older firmware without publishing on startup. */
+    const char old_root[] = "thermostat/";
+    const char new_root[] = "sensors/";
+    if (listen_loaded && !strncmp(listen, old_root, sizeof(old_root) - 1)) {
+        const char *suffix = listen + sizeof(old_root) - 1;
+        memmove(listen + sizeof(new_root) - 1, suffix, strlen(suffix) + 1);
+        memcpy(listen, new_root, sizeof(new_root) - 1);
+    }
+    saved_shared_target = 0;
+    char *value = listen_loaded ? strchr(listen, ' ') : NULL;
+    if (value) {
+        *value++ = 0;
+        if (strlen(value) <= 3 && strspn(value, "0123456789") == strlen(value)) {
+            int tenths = atoi(value);
+            if (tenths >= PANEL_ROOM_TARGET_MIN && tenths <= PANEL_ROOM_TARGET_MAX)
+                saved_shared_target = tenths;
+        }
+    }
+    if (!listen_loaded || !panel_target_topic_valid(listen)) {
+        listen[0] = 0;
+        saved_shared_target = 0;
+    }
+    panel_target_select(listen);
+    panel_target_restore_shared(saved_shared_target);
     char topic[PANEL_ROOM_TOPIC_MAX + 1] = "";
     bool room_loaded = panel_settings_room_load(topic, sizeof(topic));
     bool room_valid = room_loaded && (!*topic || panel_room_topic_valid(topic));
@@ -155,7 +348,17 @@ void panel_settings_init(void)
     snprintf(state.status, sizeof(state.status), "%s", !loaded || !valid ?
         "Cannot read saved address; enter and save it again" :
         *state.host ? "Waiting to load HeishaMon settings" : "Set a HeishaMon address to read settings");
+    char prefix[PANEL_HEISHAMON_PREFIX_MAX + 1];
+    panel_heishamon_prefix(prefix, sizeof(prefix));
+    snprintf(sync_root, sizeof(sync_root), "aquarea_panel/%s/", prefix);
+    memset(prefs, 0, sizeof(prefs));
+    strcpy(prefs[HOST].value, state.host);
+    if (room_valid) strcpy(prefs[SENSOR].value, topic);
+    strcpy(prefs[TARGET_TOPIC].value, listen);
+    if (target_valid) snprintf(prefs[ROOM_TARGET].value, sizeof(prefs[ROOM_TARGET].value), "%d", target);
+    snprintf(prefs[POWERFUL].value, sizeof(prefs[POWERFUL].value), "%d", threshold);
     requested = *state.host != 0;
+    awaiting_host = requested && state.mqtt_external;
     ++generation;
     pthread_mutex_unlock(&mutex);
 }
@@ -236,16 +439,23 @@ bool panel_settings_save_independent_tank_control(bool enabled)
         panel_tank_goal_t goal; panel_tank_goal_snapshot(&goal);
         if (!goal.known && !panel_settings_save_tank_target(PANEL_TANK_TARGET_DEFAULT)) return false;
     }
-    if (!panel_settings_dhw_save(enabled ? "1" : "0")) return false;
-    panel_control_set_tank_control(enabled);
-    return true;
+    pthread_mutex_lock(&preference_mutex);
+    bool current;
+    bool changed = !panel_prevention_get(&current, NULL, false) || current != enabled;
+    bool ok = saved_prevention == enabled || panel_settings_dhw_save(enabled ? "1" : "0");
+    if (ok) {
+        saved_prevention = enabled;
+        if (changed) panel_prevention_set(enabled, true);
+        panel_control_set_tank_control(enabled);
+    }
+    pthread_mutex_unlock(&preference_mutex);
+    return ok;
 }
 
 bool panel_settings_save_target_topic(const char *topic)
 {
     if (!topic || (*topic && !panel_target_topic_valid(topic))) return false;
-    if (!panel_settings_listen_save(topic)) return false;
-    return panel_target_select(topic);
+    return save_preference(TARGET_TOPIC, topic);
 }
 
 bool panel_settings_save_room_target(int tenths)
@@ -253,32 +463,19 @@ bool panel_settings_save_room_target(int tenths)
     if (tenths < PANEL_ROOM_TARGET_MIN || tenths > PANEL_ROOM_TARGET_MAX) return false;
     char text[16];
     snprintf(text, sizeof(text), "%d", tenths);
-    if (!panel_settings_target_save(text)) return false;
-    panel_target_local(tenths);
-    return true;
+    return save_preference(ROOM_TARGET, text);
 }
 
 bool panel_settings_save_room_sensor(const char *topic)
 {
     if (!topic || (*topic && !panel_room_topic_valid(topic))) return false;
-    if (!panel_settings_room_save(topic)) return false;
-    return panel_room_select(topic);
+    return save_preference(SENSOR, topic);
 }
 
 bool panel_settings_save_host(const char *input)
 {
     char host[PANEL_SETTINGS_HOST_MAX + 1];
-    if (!panel_settings_normalize_host(input, host, sizeof(host))) return false;
-    if (!panel_settings_storage_save(host)) return false;
-    pthread_mutex_lock(&mutex);
-    strcpy(state.host, host);
-    ++generation;
-    panel_heishamon_clear_http();
-    requested = *host != 0;
-    snprintf(state.status, sizeof(state.status), "%s", *host ?
-             "Saved; waiting to load settings" : "Saved; automatic reading disabled");
-    pthread_mutex_unlock(&mutex);
-    return true;
+    return panel_settings_normalize_host(input, host, sizeof(host)) && save_preference(HOST, host);
 }
 
 void panel_settings_reload(void)
@@ -472,12 +669,52 @@ static fetch_result_t fetch(const char *host, unsigned version, bool force, cons
     return result;
 }
 
+/* MQTT callbacks only update the model. The settings worker serializes
+ * writes with local edits and retries failed saves without blocking MQTT. */
+static bool save_received_preferences(void)
+{
+    pthread_mutex_lock(&preference_mutex);
+    bool ok = true, enabled;
+    if (panel_prevention_get(&enabled, NULL, false) && enabled != saved_prevention) {
+        if (panel_settings_dhw_save(enabled ? "1" : "0")) saved_prevention = enabled;
+        else ok = false;
+    }
+    for (unsigned i = 0; i < PREF_COUNT; ++i) {
+        char value[PANEL_ROOM_TOPIC_MAX + 16];
+        pthread_mutex_lock(&sync_mutex);
+        bool dirty = prefs[i].dirty;
+        int tenths = 0;
+        if (i == TARGET_TOPIC) {
+            char topic[PANEL_ROOM_TOPIC_MAX + 1];
+            tenths = panel_target_preference(topic);
+            dirty |= tenths && tenths != saved_shared_target;
+            if (tenths) snprintf(value, sizeof(value), "%s %d", topic, tenths);
+            else strcpy(value, topic);
+        } else strcpy(value, prefs[i].value);
+        prefs[i].dirty = false;
+        pthread_mutex_unlock(&sync_mutex);
+        if (!dirty) continue;
+        if (!store_preference(i, value)) {
+            pthread_mutex_lock(&sync_mutex);
+            prefs[i].dirty = true;
+            pthread_mutex_unlock(&sync_mutex);
+            ok = false;
+        } else if (i == TARGET_TOPIC) saved_shared_target = tenths;
+    }
+    pthread_mutex_unlock(&preference_mutex);
+    return ok;
+}
+
 static void *settings_worker(void *argument)
 {
     (void)argument;
     unsigned retry_seconds = 5, retry_version = 0;
-    uint64_t retry_at = 0, tank_save_retry = 0;
+    uint64_t retry_at = 0, tank_save_retry = 0, preference_retry = 0, host_deadline = 0;
     while (!panel_settings_cancelled()) {
+        if (panel_now_ms() >= preference_retry && !save_received_preferences()) {
+            fprintf(stderr, "Cannot save received preferences, retrying in 5 seconds\n");
+            preference_retry = panel_now_ms() + 5000;
+        }
         if (panel_now_ms() >= tank_save_retry) {
             int goal;
             uint64_t goal_revision;
@@ -508,6 +745,13 @@ static void *settings_worker(void *argument)
         if (run && !panel_settings_network_ready()) {
             snprintf(state.status, sizeof(state.status), "Waiting for network to read HeishaMon data");
             run = false;
+        }
+        /* Let the external broker supply its retained address before querying
+         * a saved host. HTTP still works if MQTT is unavailable. */
+        if (run && awaiting_host) {
+            if (!host_deadline) host_deadline = panel_now_ms() + 2000;
+            if (panel_now_ms() < host_deadline) run = false;
+            else awaiting_host = false;
         }
         if (run) {
             strcpy(host, state.host);
@@ -560,5 +804,6 @@ void panel_settings_stop(void)
     if (!started) return;
     atomic_store(&stopping, true);
     pthread_join(worker, NULL);
+    if (!save_received_preferences()) fprintf(stderr, "Cannot save received preferences on shutdown\n");
     started = false;
 }

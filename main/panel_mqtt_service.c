@@ -86,6 +86,7 @@ static void run_internal(void)
     config.thread_name = "panel_broker";
     if (esp_pthread_set_cfg(&config) != ESP_OK) return;
 #endif
+    panel_settings_sync_begin();
     panel_mqtt_set_publisher(publish_internal);
     fprintf(stderr, "Starting internal MQTT broker on TCP port %d; authentication disabled\n", PANEL_MQTT_PORT);
     if (pthread_create(&broker, NULL, broker_worker, NULL)) {
@@ -121,13 +122,14 @@ static void run_external(const panel_settings_snapshot_t *settings)
     while (current()) {
         if (!panel_settings_network_ready()) { pause_worker(); continue; }
         fprintf(stderr, "Connecting to external MQTT broker %s:%d\n", host, port);
+        panel_settings_sync_begin();
         bool started = panel_mqtt_client_start(host, port, topic, client_received, client_disconnected);
         uint64_t deadline = panel_now_ms() + 5000;
         while (started && current() && panel_settings_network_ready() && panel_mqtt_client_poll()) {
             if (panel_mqtt_client_ready()) {
                 backoff = 1;
                 panel_master_tick(host, port);
-                panel_control_broker_tick();
+                panel_mqtt_broker_tick();
             } else if (panel_now_ms() >= deadline) break;
             /* poll() waits when idle. Do not sleep after each received packet:
              * retained startup bursts can precede later subscription ACKs. */

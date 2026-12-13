@@ -5,6 +5,7 @@
 #include "panel_heishamon.h"
 #include "panel_time.h"
 #include "panel_control.h"
+#include "panel_settings.h"
 #include "panel_mqtt_tick.h"
 #include "panel_master.h"
 #include <string.h>
@@ -73,6 +74,7 @@ void panel_mqtt_received(const char *client, const char *topic, const void *data
              client_length > CLIENT_LOG_LIMIT ? " [client truncated]" : "");
     if (length >= 0) {
         panel_master_receive(topic, data, (size_t)length, retain != 0);
+        panel_settings_sync_receive(topic, data, (size_t)length, external && retain);
         /* Internal publishers set retain on live messages too. */
         panel_heishamon_receive_mqtt(topic, data, (size_t)length, panel_now_ms(), external && retain);
     }
@@ -81,6 +83,12 @@ void panel_mqtt_received(const char *client, const char *topic, const void *data
 static void received_message(char *client, char *topic, char *data, int length, int qos, int retain)
 {
     panel_mqtt_received(client, topic, data, length, qos, retain, false);
+}
+
+void panel_mqtt_broker_tick(void)
+{
+    panel_settings_sync_tick(panel_master_can_heat(), panel_mqtt_publish_target);
+    panel_control_broker_tick();
 }
 
 int panel_mqtt_broker_run(void)
@@ -92,7 +100,7 @@ int panel_mqtt_broker_run(void)
         .handle_connect_cb = client_connected,
         .handle_message_cb = received_message,
     };
-    panel_mqtt_set_tick(panel_control_broker_tick);
+    panel_mqtt_set_tick(panel_mqtt_broker_tick);
     int result = mosq_broker_run(&config);
     panel_mqtt_set_tick(NULL);
     panel_control_broker_stopped();
@@ -154,6 +162,14 @@ bool panel_mqtt_broker_publish_target(const char *topic, int tenths)
              escaped_topic, payload, success ? "queued" : "failed",
              length > TOPIC_LOG_LIMIT ? " [topic truncated]" : "");
     return success;
+}
+
+bool panel_mqtt_broker_publish_prevention(bool enabled)
+{
+    char prefix[PANEL_HEISHAMON_PREFIX_MAX + 1], topic[PANEL_HEISHAMON_PREFIX_MAX + 48];
+    if (!panel_heishamon_prefix(prefix, sizeof(prefix))) return false;
+    snprintf(topic, sizeof(topic), "aquarea_panel/%s/prevent_tank_heating", prefix);
+    return panel_mqtt_publish_target(topic, enabled ? "1" : "0");
 }
 
 bool panel_mqtt_broker_publish_tank_goal(int value)

@@ -61,6 +61,11 @@ harness = r'''
 #include <string.h>
 #include "panel_mqtt.h"
 #include "panel_heishamon.h"
+#include "panel_settings.h"
+void panel_settings_sync_receive(const char *topic, const void *payload, size_t length, bool replay)
+{ (void)topic; (void)payload; (void)length; (void)replay; }
+void panel_settings_sync_tick(bool master, bool (*publish)(const char *, const char *))
+{ (void)master; (void)publish; }
 #include "panel_time.h"
 #include "panel_wifi.h"
 #include "mosq_broker.h"
@@ -105,8 +110,8 @@ int mosq_broker_run(struct mosq_broker_config *config) {
     panel_room_snapshot_t room;
     panel_room_snapshot(panel_now_ms(), &room);
     assert(room.count == 1 && room.temperature.known && room.temperature.value > 19);
-    assert(panel_target_select("thermostat/living_room/target_temperature"));
-    config->handle_message_cb("homey", "thermostat/living_room/target_temperature", "21.6", 4, 1, 1);
+    assert(panel_target_select("sensors/living_room/target_temperature"));
+    config->handle_message_cb("homey", "sensors/living_room/target_temperature", "21.6", 4, 1, 1);
     panel_target_snapshot(&room);
     assert(room.temperature.known && room.temperature.value > 21);
     char binary[] = {0, '\n', '"', '\\', (char)0xFF};

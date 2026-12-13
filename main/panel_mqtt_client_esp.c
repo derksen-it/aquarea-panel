@@ -21,6 +21,9 @@ static void event_received(void *argument, esp_event_base_t base, int32_t event_
     esp_mqtt_event_handle_t event = data;
     switch (event_id) {
     case MQTT_EVENT_CONNECTED: {
+        char coordination[128];
+        snprintf(coordination, sizeof(coordination), "aquarea_panel/%s/#", pump_prefix);
+        if (esp_mqtt_client_subscribe(client, coordination, 0) < 0) atomic_store(&failed, true);
         const char *suffixes[] = {"main/#", "extra/#", "LWT"};
         for (unsigned i = 0; i < 3; ++i) {
             char topic[128];
@@ -28,11 +31,8 @@ static void event_received(void *argument, esp_event_base_t base, int32_t event_
             if (esp_mqtt_client_subscribe(client, topic, 0) < 0) atomic_store(&failed, true);
         }
         if (esp_mqtt_client_subscribe(client, "sensors/+/temperature", 0) < 0 ||
-            esp_mqtt_client_subscribe(client, "thermostat/+/target_temperature", 0) < 0)
+            esp_mqtt_client_subscribe(client, "sensors/+/target_temperature", 0) < 0)
             atomic_store(&failed, true);
-        char coordination[128];
-        snprintf(coordination, sizeof(coordination), "aquarea_panel/%s/#", pump_prefix);
-        if (esp_mqtt_client_subscribe(client, coordination, 0) < 0) atomic_store(&failed, true);
         break;
     }
     case MQTT_EVENT_SUBSCRIBED:

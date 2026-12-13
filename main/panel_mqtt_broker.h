@@ -7,6 +7,7 @@
 /* Shared broker configuration. Run exactly one instance in a platform worker. */
 int panel_mqtt_broker_run(void);
 void panel_mqtt_broker_stop(void);
+void panel_mqtt_broker_tick(void);
 
 #include <stdbool.h>
 #include <stdint.h>
@@ -22,6 +23,7 @@ void panel_mqtt_received(const char *client, const char *topic, const void *payl
 
 /* Retained UI goal, never a heat-pump command. */
 bool panel_mqtt_broker_publish_tank_goal(int value);
+bool panel_mqtt_broker_publish_prevention(bool enabled);
 
 /* Automatic controls use the exclusive master connection. */
 bool panel_mqtt_broker_publish_owned_command(const char *topic, const char *payload,

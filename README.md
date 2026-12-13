@@ -265,6 +265,30 @@ brokers linked by forwarding do not share the broker's ownership session.
 Master announcements use retained `aquarea_panel/<prefix>/cv_master` messages and
 a two-second heartbeat. Losing broker connectivity disables CV switching.
 
+### Shared settings
+
+Each panel keeps its own MQTT broker mode and address. The other seven
+settings are shared under `aquarea_panel/<prefix>/` on that broker.
+
+| Topic suffix | Value |
+|---|---|
+| `heishamon` | HTTP hostname or IP address, optional port, or `None` |
+| `room_sensor` | Room temperature topic or `None` |
+| `target_topic` | External room target topic or `None` |
+| `room_target` | Panel room target in °C, e.g. `20.5` |
+| `powerful_delta` | Powerful threshold in °C, e.g. `1.0` |
+| `tank_target` | Tank goal in whole °C |
+| `prevent_tank_heating` | `1` for On or `0` for Off |
+
+At startup, each valid retained value takes precedence over the local copy.
+If a value is missing, empty or invalid, the panel uses its saved preference.
+After two seconds the master fills any gaps with available values.
+You can change a setting on any panel. It saves the change locally and
+publishes it as a retained message. Other panels save the change too.
+Use `None` to explicitly clear a sensor selection or the HTTP address.
+
+### Internal MQTT broker
+
 All targets include the same Espressif Mosquitto MQTT broker. In internal mode it listens on TCP
 port **1883** on firmware and **1884** on desktop, without a username, password,
 or TLS. No external broker is required.
@@ -312,15 +336,25 @@ COP when available. Missing room readings stay unknown. Flow temperature, report
 water target and other pump readings are available in **Heat pump details**.
 Heating, DHW, standby, defrost and reported faults follow received feedback.
 
+In **Settings**, choose the measured temperature under **Room temperature sensor**
+and the desired temperature under **Room target topic**. For example, publish
+the reading to `sensors/living_room/temperature` and the target to
+`sensors/living_room/target_temperature`. The panel keeps the room name from
+older `thermostat/` selections. Update external publishers and subscribers to
+use the new `sensors/` prefix.
+
 Tap **CV** for a full-screen layout with live room temperature, room target and
 all heating controls visible together, without scrolling. Room target +/- applies
 and saves changes immediately. **Room target topic** selects a shared MQTT topic:
 the panel receives values there and publishes local +/- edits back to that same
 topic. Publications use decimal Celsius, QoS 0 and retain enabled so subscribers
 can obtain the latest target. Received values never trigger an echo publication.
-With None selected, changes remain local. Selecting a topic or loading saved
-preferences does not publish an initial value; only explicit local target edits
-publish. Incoming target values remain in RAM and can replace a local edit.
+With **None** selected, all panels use the shared `room_target`. With a
+target topic selected, manual edits update both `room_target` and that topic.
+The panel saves the last valid target together with its selected topic.
+The master restores that topic if the broker has no valid retained value. After a restart it uses that target until another value
+arrives. The measured room temperature is never saved. Room control waits
+for a reading from the selected sensor and valid pump feedback.
 
 With a valid room sensor and target, the master panel uses the zone 1 sensor
 setting reported by the heat pump. Check **Heat pump details** before enabling
@@ -369,8 +403,15 @@ unchanged indefinitely. Each change in demand or room configuration permits
 one automatic request. Unchanged readings and timeouts do not trigger retries.
 
 In Tank details, **Prevent unnecessary tank heating** enables independent tank
-regulation. It is off by default. The UI tank target is a separate, saved
-preference, initially 55 °C when no valid preference exists. Pump feedback never
+regulation. It is off by default. You can change it on any panel. Panels on
+the same broker and HeishaMon prefix share this setting on
+`aquarea_panel/<prefix>/prevent_tank_heating` and save it locally. The retained
+payload is `1` for On or `0` for Off. If the broker has no saved value, the
+master shares its local setting after two seconds. An offline edit is sent
+on reconnect if the panel has stayed powered on.
+
+The UI tank target is a separate, saved preference, initially 55 °C when
+no valid preference exists. Pump feedback never
 overwrites it. Tank +/- changes it in 1 °C steps, including offline or while a
 command is pending. Values stay within 40–75 °C.
 
@@ -414,7 +455,7 @@ UI tank goals are saved locally and exchanged as retained integer state on
 `aquarea_panel/<prefix>/tank_target`. Incoming goals never echo back. Followers
 can edit the shared goal. Only the master applies automatic temperatures.
 If you edit the goal offline, the panel keeps your pending change when MQTT
-reconnects and publishes it once pump feedback is live. An older retained
+reconnects and publishes it as soon as the broker is ready. An older retained
 message cannot replace it. Later live changes from other panels apply normally.
 The saved goal survives a restart. Pending publication state lasts only until
 the panel exits or restarts.

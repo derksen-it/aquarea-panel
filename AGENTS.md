@@ -1,5 +1,33 @@
 # Aquarea Panel — development guidelines
 
+## Default for all current and future settings
+
+- Apply this rule to every new setting on desktop, P4 and S3. If you identify
+  a concrete problem with synchronizing a setting, explain the problem and ask
+  the user before deciding how to handle it. The existing MQTT broker mode
+  and address (`mqtt`) are the explicit local-only exception.
+- At startup, prefer each valid retained MQTT value. For a missing, empty or
+  invalid value use that panel's NVS preference (desktop settings file).
+  Only the master publishes fallback values to fill gaps in MQTT.
+- Every panel, including a follower, must save manual changes locally and
+  publish them as retained MQTT messages. All panels adopt valid changes
+  and persist changed values without echoing them. Do not add version numbers.
+- Use the existing broker and HeishaMon prefix. Test startup precedence,
+  fallback, edits from a follower and persistence across restarts.
+
+## Shared preferences
+
+- Store the selected target topic and last valid target in integer tenths
+  together in target_topic (desktop .listen). Accept older topic-only entries.
+  Keep the panel room target separate from the selected sensor target.
+  Sync both. Keep measurements in RAM and clear them on transport loss.
+  Restoring a target must never trigger Powerful.
+- Tank prevention uses the existing dhw_delay setting and retained ASCII 0 or 1
+  on aquarea_panel/<prefix>/prevent_tank_heating. Any panel may edit it.
+  On reconnect prefer broker state unless an explicit edit is pending. Only
+  the master supplies a missing value after a two-second wait. Persist changes
+  on the settings worker and apply them using the existing tank control guards.
+
 ## Automatic Powerful on CV target edits
 
 - Compare the new panel target with the selected room reading at the time of
@@ -760,7 +788,7 @@ Confirmed in two full-data publications:
 
 ## Room target listen topic — December 11, 2026
 
-- Settings separately discovers up to 16 `thermostat/+/target_temperature`
+- Settings separately discovers up to 16 `sensors/+/target_temperature`
   topics received by the panel broker. Save persists the selected listen topic
   or None (NVS target_topic; desktop atomic .listen companion). Unsaved topic
   choices participate in the leave-confirmation dialog.
@@ -768,9 +796,8 @@ Confirmed in two full-data publications:
   without expiry. They update compact CV and a clean expanded editor. An unsaved
   edit stays intact and reports an external change; the dashboard still follows
   the incoming value. Local Save replaces the active target until a new message.
-- Invalid selected payloads or broker failure invalidate the received target;
-  other topics and HeishaMon Offline do not. None uses the saved local target.
-  Only local Save persists a target value; incoming readings stay in RAM.
+- Invalid selected payloads invalidate the active reading. A transport loss
+  preserves the selected target. None uses the saved local target.
 - This is receive-only and adds no outgoing MQTT or heat-pump command. On a
   new broker process, publishers must publish again (normally with retain);
   discovery follows incoming publications and does not query another broker.
@@ -911,8 +938,9 @@ Confirmed in two full-data publications:
 - The selected external room sensor and the exact same effective target shown
   by the GUI feed a compact atomic model snapshot. Restore the saved local target
   into that model on settings load without overriding a selected MQTT target.
-  MQTT target feedback and local edits retain their previous precedence. Only
-  the local target preference is persisted, never temperatures or control history.
+  MQTT target feedback and local edits retain their previous precedence.
+  Persist the local and selected MQTT targets separately. Never persist the
+  measured room temperature or control history.
 - The existing broker thread evaluates automatic demand. Require valid room and
   target, fresh MQTT connectivity, a known mode 3/4, known pump power On, known
   non-defrost state and no reported fault. Missing/invalid inputs suspend control;
@@ -965,16 +993,17 @@ Confirmed in two full-data publications:
 - Settings now labels the field Room target topic, dropping Listen. Preserve
   existing target_topic NVS and desktop .listen storage for compatibility.
 - Successful local room-target saves stage one latest outbound state value on
-  the selected thermostat/+/target_temperature topic. None keeps edits local.
+  the selected sensors/+/target_temperature topic. None uses the shared room_target.
   The existing broker thread consumes it and publishes decimal Celsius with
   QoS 0 and retain=true. Pump command publication remains retain=false.
 - The model owns the pending local edit and updates its target discovery value.
   Incoming target publications never stage outbound state, and a newer incoming
   selected value cancels an unsent local edit. Topic changes and broker loss
-  discard pending publications. Startup loads and choosing a topic do not publish.
-  Latest incoming/local values retain their established precedence; no history
-  or additional persistent values are added. Retained state lives in broker RAM.
-- homey-graphs returns thermostat/+/target_temperature from both panel bridges.
+  discard pending sensor publications. The master fills missing retained values.
+  The panel saves the latest valid selected target without keeping history.
+  Internal broker retained state lives in RAM.
+- The original homey-graphs bridges used thermostat/+/target_temperature.
+  External bridges must now use sensors/+/target_temperature.
   Per-destination TARGETS flags default to the corresponding COMMANDS flag, with
   an explicit override available. The panel still only knows its local broker.
 - Model and real local-broker tests cover local publication, decimal precision,
@@ -1000,7 +1029,7 @@ Confirmed in two full-data publications:
   symbols and incompatible struct layouts. P4/S3 use espressif/mqtt 1.1.0;
   dependency locks were regenerated by IDF reconfigure, without firmware builds.
 - External subscriptions cover configured-prefix main/#, extra/# and LWT plus
-  sensors/+/temperature and thermostat/+/target_temperature. It is a client,
+  sensors/+/temperature and sensors/+/target_temperature. It is a client,
   never a bridge. Both transports use the existing shared model and controller.
   Fresh feedback requirements, command QoS 0/retain=false and retained explicit
   room target edits remain unchanged. No received value is echoed.

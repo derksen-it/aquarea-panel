@@ -34,6 +34,7 @@ int main(void) {
     setvbuf(stdout, NULL, _IONBF, 0);
     panel_heishamon_configure("service_test", 360000);
     panel_settings_init();
+    if (!panel_settings_start()) return 3;
     pthread_t thread;
     if (pthread_create(&thread, NULL, run, NULL)) return 2;
     char line[256];
@@ -44,6 +45,10 @@ int main(void) {
         if (!strncmp(line, "external ", 9)) ok = panel_settings_save_mqtt(true, line + 9);
         if (!strcmp(line, "internal")) ok = panel_settings_save_mqtt(false, "");
         int value;
+        if (!strncmp(line, "host ", 5)) ok = panel_settings_save_host(line + 5);
+        if (!strncmp(line, "sensor ", 7)) ok = panel_settings_save_room_sensor(line + 7);
+        if (sscanf(line, "boost %d", &value) == 1) ok = panel_settings_save_powerful_threshold(value);
+        if (sscanf(line, "prevent %d", &value) == 1) ok = panel_settings_save_independent_tank_control(value != 0);
         if (sscanf(line, "tank_goal %d", &value) == 1) ok = panel_settings_save_tank_target(value);
         if (sscanf(line, "quiet %d", &value) == 1) ok = panel_control_request(PANEL_CV_QUIET, value);
         if (sscanf(line, "dhw %d", &value) == 1) ok = panel_control_set_function(true, value != 0);
@@ -60,7 +65,7 @@ int main(void) {
         panel_room_control_input(&room);
         panel_master_snapshot_t master;
         panel_master_snapshot(&master);
-        printf("STATE {\"ok\":%s,\"external\":%s,\"live\":%s,\"flow_known\":%s,\"flow\":%.1f,\"available\":%s,\"busy\":%s,\"message\":\"%s\",\"room_known\":%s,\"room\":%.1f,\"target_known\":%s,\"target\":%.1f,\"tank_ui\":%d,\"tank_ui_known\":%s,\"tank_pump\":%.0f,\"master\":%s,\"panels\":%u,\"id\":\"%s\",\"owner\":\"%s\"}\n",
+        printf("STATE {\"ok\":%s,\"external\":%s,\"live\":%s,\"flow_known\":%s,\"flow\":%.1f,\"available\":%s,\"busy\":%s,\"message\":\"%s\",\"room_known\":%s,\"room\":%.1f,\"target_known\":%s,\"target\":%.1f,\"tank_ui\":%d,\"tank_ui_known\":%s,\"tank_pump\":%.0f,\"prevent\":%s,\"master\":%s,\"panels\":%u,\"id\":\"%s\",\"owner\":\"%s\"}\n",
           ok ? "true" : "false", settings.mqtt_external ? "true" : "false",
           model.mqtt_status == PANEL_HM_LIVE ? "true" : "false",
           model.fields[PANEL_HM_FLOW_TEMP].known ? "true" : "false", (double)model.fields[PANEL_HM_FLOW_TEMP].value,
@@ -68,10 +73,11 @@ int main(void) {
           room.temperature.known ? "true" : "false", (double)room.temperature.value,
           room.target.known ? "true" : "false", (double)room.target.value,
           control.tank_target, control.tank_target_known ? "true" : "false", (double)model.fields[PANEL_HM_TANK_TARGET].value,
-          master.master ? "true" : "false", master.online_count, master.self, master.owner);
+          control.tank_control ? "true" : "false", master.master ? "true" : "false", master.online_count, master.self, master.owner);
     }
     panel_mqtt_service_stop();
     pthread_join(thread, NULL);
+    panel_settings_stop();
     return 0;
 }
 '''
@@ -268,6 +274,103 @@ class ServiceTests(unittest.TestCase):
     def feedback(self, client, topic, value):
         client.publish('service_test/' + topic, value, qos=1, retain=True).wait_for_publish(3)
 
+    def test_retained_host_precedes_saved_address(self):
+        port = self.start_broker()
+        observer, _ = self.connect(port)
+        observer.publish("aquarea_panel/service_test/heishamon", "None", qos=1, retain=True).wait_for_publish(3)
+        self.path.write_text("aquarea-settings-v1\nheishamon=127.0.0.1:1\n")
+        self.path.with_suffix(".conf.mqtt").write_text(f"aquarea-settings-v1\nmqtt=external 127.0.0.1:{port}\n")
+        service = self.start_service()
+        self.until(lambda: self.command(service)["master"] and "heishamon=\n" in self.path.read_text())
+        self.assertNotIn("GET http://127.0.0.1:1/", self.service_logs[service.pid].read_text())
+
+    def test_preference_fallback_and_follower_edits(self):
+        port = self.start_broker()
+        root = "aquarea_panel/service_test/"
+        observer, commands = self.connect(port)
+        sensor = "sensors/office/temperature"
+        target = "sensors/office/target_temperature"
+        for key, value in (("heishamon", "bad host"), ("room_sensor", sensor), ("target_topic", "bad"),
+                           ("room_target", "19.5"), ("powerful_delta", "0.3"), ("tank_target", "99"),
+                           ("prevent_tank_heating", "1"), ("mqtt", "internal")):
+            observer.publish(root + key, value, qos=1, retain=True).wait_for_publish(3)
+        observer.publish(target, "invalid", qos=1, retain=True).wait_for_publish(3)
+        config = f"aquarea-settings-v1\nmqtt=external 127.0.0.1:{port}\n"
+        self.path.with_suffix(".conf.mqtt").write_text(config)
+        for suffix, value in (("room", "room_sensor=sensors/other/temperature"), ("target", "room_target=200"),
+                              ("listen", f"target_topic={target} 217"), ("tank", "tank_target=58"),
+                              ("boost", "powerful_delta=15")):
+            self.path.with_suffix(".conf." + suffix).write_text(f"aquarea-settings-v1\n{value}\n")
+        first = self.start_service()
+        self.until(lambda: self.command(first)["master"] and self.command(first)["prevent"])
+        expected = {"room_sensor": sensor, "target_topic": target, "heishamon": "None", "room_target": "19.5",
+                    "powerful_delta": "1.5", "tank_target": "58", "prevent_tank_heating": "1"}
+        def retained(topic, value):
+            _, messages = self.connect(port, topic)
+            reply = messages.get(timeout=3)
+            self.assertTrue(reply.retain)
+            self.assertEqual(reply.payload, value.encode(), topic)
+        self.until(lambda: self.command(first)["target"] == 21.7)
+        time.sleep(2.2)
+        for key, value in expected.items():
+            retained(root + key, value)
+        retained(target, "21.7")
+        self.assertIn("room_target=195", self.path.with_suffix(".conf.target").read_text())
+        self.path = self.path.with_name("second.conf")
+        mqtt_path = self.path.with_suffix(".conf.mqtt")
+        mqtt_path.write_text(config)
+        second = self.start_service()
+        self.until(lambda: self.command(second)["master"] and not self.command(first)["master"])
+        self.until(lambda: self.command(second)["target"] == 21.7)
+        edits = (("host 127.0.0.1:1", "heishamon", "127.0.0.1:1", "", "heishamon=127.0.0.1:1"),
+                 ("sensor sensors/hall/temperature", "room_sensor", "sensors/hall/temperature", ".room",
+                  "room_sensor=sensors/hall/temperature"),
+                 ("boost 20", "powerful_delta", "2.0", ".boost", "powerful_delta=20"),
+                 ("target 225", "room_target", "22.5", ".target", "room_target=225"),
+                 ("tank_goal 60", "tank_target", "60", ".tank", "tank_target=60"),
+                 ("prevent 0", "prevent_tank_heating", "0", ".dhw", "dhw_delay=0"),
+                 ("topic ", "target_topic", "None", ".listen", "target_topic=\n"))
+        for command, key, payload, suffix, stored in edits:
+            self.assertTrue(self.command(first, command)["ok"])
+            path = Path(str(self.path) + suffix)
+            self.until(lambda: path.exists() and stored in path.read_text())
+            retained(root + key, payload)
+        retained(target, "22.5")
+        self.assertEqual(self.command(second)["target"], 22.5)
+        self.assertEqual(mqtt_path.read_text(), config)
+        self.assertTrue(commands.empty())
+
+    def test_shared_prevention_survives_empty_broker_and_stale_peer(self):
+        topic = "aquarea_panel/service_test/prevent_tank_heating"
+        first_path = self.path.with_suffix(".conf.dhw")
+        first_path.write_text("aquarea-settings-v1\ndhw_delay=1\n")
+        host = self.start_service()
+        self.until(lambda: self.command(host)["master"])
+        observer, changes = self.connect(self.local_port, topic)
+        self.assertEqual(changes.get(timeout=5).payload, b"1")
+        self.path = self.path.with_name("second.conf")
+        self.path.with_suffix(".conf.mqtt").write_text(
+            f"aquarea-settings-v1\nmqtt=external 127.0.0.1:{self.local_port}\n")
+        peer = self.start_service()
+        self.until(lambda: self.command(peer)["master"] and self.command(peer)["prevent"])
+        second_path = self.path.with_suffix(".conf.dhw")
+        self.until(lambda: second_path.exists() and "dhw_delay=1" in second_path.read_text())
+        self.assertTrue(self.command(host, "prevent 0")["ok"])
+        self.assertEqual(changes.get(timeout=3).payload, b"0")
+        self.until(lambda: not self.command(peer)["prevent"] and "dhw_delay=0" in second_path.read_text())
+        self.assertTrue(self.command(peer, "prevent 1")["ok"])
+        self.assertEqual(changes.get(timeout=3).payload, b"1")
+        self.until(lambda: self.command(host)["prevent"] and "dhw_delay=1" in first_path.read_text())
+        observer.publish(topic, "bad", qos=1).wait_for_publish(3)
+        self.assertEqual(changes.get(timeout=3).payload, b"bad")
+        time.sleep(.3)
+        self.assertTrue(changes.empty())
+        self.assertTrue(self.command(host)["prevent"] and self.command(peer)["prevent"])
+        _, retained = self.connect(self.local_port, topic)
+        message = retained.get(timeout=3)
+        self.assertTrue(message.retain)
+        self.assertEqual(message.payload, b"1")
+
     def test_shared_tank_goal_and_independent_cv_from_master(self):
         external = self.start_broker()
         observer, commands = self.connect(external)
@@ -354,7 +457,7 @@ class ServiceTests(unittest.TestCase):
         self.feedback(observer, 'main/Quiet_Mode_Level', '2')
         self.until(lambda: not self.command(service)['busy'])
         self.assertIn('Confirmed', self.command(service)['message'])
-        topic = 'thermostat/service_room/target_temperature'
+        topic = 'sensors/service_room/target_temperature'
         self.assertTrue(self.command(service, 'topic ' + topic)['ok'])
         self.command(service, 'target 225')
         _, values = self.connect(external, topic)
@@ -417,7 +520,7 @@ class ServiceTests(unittest.TestCase):
     def test_external_retained_sensor_and_target_feedback_never_echoes(self):
         external = self.start_broker()
         observer, messages = self.connect(external, '#')
-        sensor, target = 'sensors/service_room/temperature', 'thermostat/service_room/target_temperature'
+        sensor, target = 'sensors/service_room/temperature', 'sensors/service_room/target_temperature'
         for topic, value in [(sensor, '19.6'), (target, '21.5')]:
             observer.publish(topic, value, qos=1, retain=True).wait_for_publish(3)
             self.assertEqual(messages.get(timeout=3).payload, value.encode())
@@ -529,7 +632,7 @@ class ServiceTests(unittest.TestCase):
         for topic, value in (("Z1_Sensor_Settings", "0"), ("Operating_Mode_State", "4"),
                              ("Heatpump_State", "1"), ("Defrosting_State", "0"), ("Powerful_Mode_Time", "0")):
             self.feedback(observer, "main/" + topic, value)
-        sensor, target = 'sensors/service_room/temperature', 'thermostat/service_room/target_temperature'
+        sensor, target = 'sensors/service_room/temperature', 'sensors/service_room/target_temperature'
         for topic, value in ((sensor, '19'), (target, '21')):
             observer.publish(topic, value, qos=1, retain=True).wait_for_publish(3)
         self.path.with_suffix('.conf.mqtt').write_text(f'aquarea-settings-v1\nmqtt=external 127.0.0.1:{external}\n')

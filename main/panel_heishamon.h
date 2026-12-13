@@ -129,6 +129,18 @@ bool panel_target_topic_valid(const char *topic);
 bool panel_target_select(const char *topic);
 void panel_target_snapshot(panel_room_snapshot_t *snapshot);
 void panel_target_local(int tenths);
+void panel_target_restore_shared(int tenths);
+void panel_target_receive_local(int tenths, bool replay);
+bool panel_target_seed(char topic[PANEL_ROOM_TOPIC_MAX + 1], int *tenths);
+void panel_target_seeded(const char *topic, int tenths);
+bool panel_tank_goal_seed(int *value, uint64_t *revision);
+int panel_target_preference(char topic[PANEL_ROOM_TOPIC_MAX + 1]);
+
+/* Shared retained preference. Only explicit edits override a retained snapshot. */
+void panel_prevention_set(bool enabled, bool edited);
+bool panel_prevention_get(bool *enabled, bool *publish, bool seed);
+void panel_prevention_published(bool enabled);
+
 #define PANEL_POWERFUL_THRESHOLD_DEFAULT 10
 void panel_room_set_powerful_threshold(int tenths);
 /* One explicit local edit for publication; incoming values never enqueue writes. */

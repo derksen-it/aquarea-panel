@@ -38,6 +38,7 @@ bool panel_mqtt_broker_publish_tank_function_command(const char *topic, const ch
     return panel_mqtt_broker_publish_command(topic, payload, deadline, session);
 }
 bool panel_mqtt_broker_publish_target(const char *topic, int tenths) { (void)topic; (void)tenths; return true; }
+bool panel_mqtt_broker_publish_prevention(bool enabled) { (void)enabled; return true; }
 bool panel_mqtt_broker_publish_tank_goal(int value) { assert(value >= 40 && value <= 75); ++publications; return true; }
 static void feedback(const char *name, const char *value) {
     char topic[128]; snprintf(topic, sizeof(topic), "pump/main/%s", name);

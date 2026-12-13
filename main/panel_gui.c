@@ -36,6 +36,7 @@ static lv_obj_t *compressor_label, *power_label;
 static lv_obj_t *settings_host, *settings_message, *settings_keyboard, *settings_sensor, *settings_target;
 static lv_obj_t *tank_control_buttons[2];
 static lv_obj_t *powerful_threshold_value;
+static char displayed_host[PANEL_SETTINGS_HOST_MAX + 1];
 static bool tank_control_save_failed;
 static bool settings_closing, mqtt_closing;
 static lv_obj_t *mqtt_overlay, *mqtt_mode, *mqtt_address, *mqtt_address_label;
@@ -61,11 +62,7 @@ static void refresh_topic_options(lv_obj_t *dropdown, const panel_room_snapshot_
                                   char entries[][PANEL_ROOM_TOPIC_MAX + 1], size_t *count)
 {
     if (!dropdown || lv_dropdown_is_open(dropdown)) return;
-    char pending[PANEL_ROOM_TOPIC_MAX + 1] = "";
-    if ((*count)) {
-        unsigned selected = lv_dropdown_get_selected(dropdown);
-        if (selected < (*count)) strcpy(pending, entries[selected]);
-    } else strcpy(pending, view->selected);
+    const char *pending = view->selected;
     static char options[(PANEL_ROOM_SENSOR_MAX + 2) * (PANEL_ROOM_TOPIC_MAX + 2)];
     strcpy(options, "None");
     (*count) = 1;
@@ -487,10 +484,12 @@ static bool store_host(void)
     }
     panel_settings_snapshot_t saved;
     panel_settings_snapshot(&saved);
+    if (!strcmp(normalized, displayed_host)) strcpy(normalized, saved.host);
     if (strcmp(normalized, saved.host) && !panel_settings_save_host(normalized)) {
         show_settings_error("Cannot save settings; check storage and try again");
         return false;
     }
+    strcpy(displayed_host, normalized);
     lv_textarea_set_text(settings_host, normalized);
     host_changed(NULL);
     return true;
@@ -508,6 +507,7 @@ static void settings_keyboard_done(lv_event_t *event)
     if (lv_event_get_code(event) == LV_EVENT_CANCEL) {
         panel_settings_snapshot_t saved;
         panel_settings_snapshot(&saved);
+        strcpy(displayed_host, saved.host);
         lv_textarea_set_text(settings_host, saved.host);
         host_changed(NULL);
     } else if (!store_host()) return;
@@ -758,6 +758,7 @@ static void open_settings(lv_event_t *event)
     if (lv_group_get_default()) lv_group_add_obj(lv_group_get_default(), settings_host);
     panel_settings_snapshot_t settings_view;
     panel_settings_snapshot(&settings_view);
+    strcpy(displayed_host, settings_view.host);
     lv_textarea_set_text(settings_host, settings_view.host);
     lv_obj_add_event_cb(settings_host, edit_host, LV_EVENT_FOCUSED, NULL);
     lv_obj_add_event_cb(settings_host, edit_host, LV_EVENT_CLICKED, NULL);
@@ -1054,6 +1055,15 @@ static void refresh(lv_timer_t *timer)
         lv_obj_set_flag(panel_count, LV_OBJ_FLAG_HIDDEN, !multiple);
     }
     refresh_sensor_options();
+    if (settings_host && powerful_threshold_value && !settings_closing) {
+        panel_settings_snapshot_t settings;
+        panel_settings_snapshot(&settings);
+        display_powerful_threshold(settings.powerful_threshold_tenths);
+        if (strcmp(displayed_host, settings.host) && !strcmp(lv_textarea_get_text(settings_host), displayed_host)) {
+            strcpy(displayed_host, settings.host);
+            lv_textarea_set_text(settings_host, displayed_host);
+        }
+    }
     panel_room_control_input_t room;
     panel_room_control_input(&room);
     panel_hm_reading_t room_target = room.target;
