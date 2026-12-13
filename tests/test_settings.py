@@ -79,6 +79,7 @@ int main(void) {
             panel_settings_sync_tick(false, capture_stop);
         }
         else if (!strncmp(command, "cutoff ", 7)) ok = panel_settings_save_powerful_stop(atoi(command + 7));
+        else if (!strncmp(command, "margin ", 7)) ok = panel_settings_save_cv_margin(atoi(command + 7));
         else if (!strncmp(command, "boost ", 6)) ok = panel_settings_save_powerful_threshold(atoi(command + 6));
         else if (!strncmp(command, "tank ", 5)) ok = panel_settings_save_tank_target(atoi(command + 5));
         else if (!strncmp(command, "dhw ", 4)) ok = panel_settings_save_independent_tank_control(atoi(command + 4) != 0);
@@ -116,6 +117,7 @@ int main(void) {
         cJSON_AddBoolToObject(root, "stop_on", state.powerful_stop_enabled);
         cJSON_AddNumberToObject(root, "published_stop", published_stop ? published_stop - '0' : -1);
         cJSON_AddNumberToObject(root, "cutoff", state.powerful_stop_tenths);
+        cJSON_AddNumberToObject(root, "margin", room_input.cv_margin_tenths);
         cJSON_AddNumberToObject(root, "boost", state.powerful_threshold_tenths);
         cJSON_AddBoolToObject(root, "dhw", applied_dhw);
         cJSON_AddBoolToObject(root, "slow_write", atomic_load(&slow_write));
@@ -193,6 +195,16 @@ class SettingsTest(unittest.TestCase):
         self.assertTrue(self.command(self.probe())["curve_auto"])
         Path(str(self.path) + ".curve").write_text("aquarea-settings-v1\ncurve_auto=2\n")
         self.assertFalse(self.command(self.probe())["curve_auto"])
+
+    def test_cv_margin(self):
+        probe = self.probe()
+        self.assertEqual(self.command(probe)["margin"], 2)
+        self.assertTrue(self.command(probe, "margin 3")["ok"])
+        self.assertEqual(self.command(self.probe())["margin"], 3)
+        for value in (0, -1, 301):
+            self.assertFalse(self.command(probe, f"margin {value}")["ok"])
+        Path(str(self.path) + ".margin").write_text("aquarea-settings-v1\ncv_margin=bad\n")
+        self.assertEqual(self.command(self.probe())["margin"], 2)
 
     def test_powerful_stop(self):
         probe = self.probe()

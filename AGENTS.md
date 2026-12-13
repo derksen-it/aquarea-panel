@@ -2,6 +2,10 @@
 
 ## Default for all current and future settings
 
+- Settings may be hidden. A hidden setting has no panel UI control and follows
+  the same validation, local persistence, startup, retained MQTT sync and
+  pending-edit rules as visible settings. Document its key, default, units
+  and scope here. Keep the same key if a UI control is added later.
 - Apply this rule to every new setting on desktop, Android, P4 and S3. If you identify
   a concrete problem with synchronizing a setting, explain the problem and ask
   the user before deciding how to handle it. The existing MQTT broker mode
@@ -1000,10 +1004,13 @@ Confirmed in two full-data publications:
 
 ## Automatic room-temperature control — December 11, 2026
 
-- The latest user instruction supersedes the local-target-only / no automatic
-  control limitation: above the effective room target request Space heating Off
-  (SetOperationMode=3, DHW-only); below request On (4, Heat+DHW). Equality holds
-  the present state. No additional temperature hysteresis or delay was requested.
+- Water control uses the hidden setting `cv_margin` (default 0.2 °C). Store
+  positive integer tenths locally and sync decimal °C from 0.1 to 30.0 on
+  `aquarea_panel/<prefix>/cv_margin`. Request space heating On at or
+  below target minus the margin and Off at or above target plus the margin. Keep the
+  present state in between. Compare the unrounded measurement to thresholds
+  calculated in tenths. Keep the internal thermostat, Powerful and curve timer
+  comparisons independent of this margin.
   The user deferred the tank-reheating side effect of mode changes; preserve it
   rather than adding an unverified workaround or changing tank settings.
 - The selected external room sensor and the exact same effective target shown
@@ -1018,7 +1025,7 @@ Confirmed in two full-data publications:
   the existing explicit no-expiry policy for room sensors remains unchanged.
 - Permit one attempt per above/below demand, target/sensor configuration and
   MQTT generation. Feedback or repeated same-side readings never retransmit an
-  attempted request after failure. Equality holds the current state. If current
+  attempted request after failure. Inside the margin keep the current state. If current
   mode already matches the demand, emit nothing; later mode feedback may reveal
   that the still-unattempted demand needs its first correction. Serialize pending
   requests and apply changed demand only after confirmation/cancellation/timeout.
@@ -1027,7 +1034,7 @@ Confirmed in two full-data publications:
   supported controls remain available. Broker shutdown and actual Offline still
   cancel requests; repeated Online and HTTP reset do not. New valid state after
   reconnection may generate a fresh demand request; no old command is replayed.
-- Tests cover strict comparison/equality, saved and MQTT targets, invalid input,
+- Tests cover inclusive thresholds, readings inside the margin, saved and MQTT targets, invalid input,
   pump-off/defrost/fault/unsupported-mode guards, no repeated attempts, and room
   changes during pending requests, using only an isolated local broker. Model,
   settings and both-size GUI tests cover effective target parity and control UI.

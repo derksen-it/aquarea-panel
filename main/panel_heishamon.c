@@ -18,6 +18,7 @@ static bool curve_auto, curve_dirty, curve_sync_pending;
 static panel_curve_table_t offsets = PANEL_CURVE_ZERO;
 static uint64_t curve_reset;
 static bool powerful_start_enabled = true, powerful_stop_enabled = true;
+static int cv_margin = PANEL_CV_MARGIN_DEFAULT;
 static int powerful_stop = PANEL_POWERFUL_STOP_DEFAULT;
 static struct { panel_tank_goal_t value; bool publish, dirty, published_this_session; } tank_goal;
 static pthread_mutex_t mutex = PTHREAD_MUTEX_INITIALIZER;
@@ -209,6 +210,13 @@ void panel_room_set_curve_auto(bool enabled)
     pthread_mutex_lock(&mutex);
     if (enabled != curve_auto) ++curve_reset;
     curve_auto = enabled;
+    pthread_mutex_unlock(&mutex);
+}
+
+void panel_room_set_cv_margin(int tenths)
+{
+    pthread_mutex_lock(&mutex);
+    cv_margin = tenths;
     pthread_mutex_unlock(&mutex);
 }
 
@@ -454,6 +462,7 @@ void panel_room_control_input(panel_room_control_input_t *input)
     input->configuration_revision = room_control_revision;
     input->powerful_edit = powerful_edit;
     input->powerful_stop_tenths = powerful_stop;
+    input->cv_margin_tenths = cv_margin;
     input->curve_auto = curve_auto;
     input->curve_sync_pending = curve_sync_pending;
     input->curve_reset = curve_reset;

@@ -274,6 +274,7 @@ settings are shared under `aquarea_panel/<prefix>/` on that broker.
 | `room_sensor` | Room temperature topic or `None` |
 | `target_topic` | External room target topic or `None` |
 | `room_target` | Panel room target in °C, e.g. `20.5` |
+| `cv_margin` | Water control switching margin in °C, 0.1–30.0, default `0.2`. Hidden from the panel UI. |
 | `powerful_start_on` | Automatic Powerful start, 1 for On or 0 for Off |
 | `powerful_stop_on` | Automatic Powerful stop, 1 for On or 0 for Off |
 | `curve_auto` | Automatic curve shift, 1 for On or 0 for Off |
@@ -286,7 +287,7 @@ settings are shared under `aquarea_panel/<prefix>/` on that broker.
 At startup, each valid retained value takes precedence over the local copy.
 If a value is missing, empty or invalid, the panel uses its saved preference.
 After two seconds the master fills any gaps with available values.
-You can change a setting on any panel. It saves the change locally and
+You can change visible settings on any panel. It saves the change locally and
 publishes it as a retained message. Other panels save the change too.
 Use `None` to explicitly clear a sensor selection or the HTTP address.
 
@@ -375,8 +376,10 @@ room control. The panel does not change the Panasonic installer setting.
   target** separately. The panel keeps displaying your original 20.5 °C.
   This automatic control leaves pump power, operating mode and tank settings
   unchanged. The Panasonic uses its own sensor to decide whether to heat.
-- **Water temperature**. The panel turns space heating on below the target
-  and off above it. At the target it keeps the current state. If the tank is
+- **Water temperature**. By default the panel turns space heating on when the room is
+  at least 0.2 °C below target and off when it is at least 0.2 °C above.
+  Between these thresholds it keeps the current state. For a 20 °C target,
+  heating starts at 19.8 °C or lower and stops at 20.2 °C or higher. If the tank is
   already off, it can turn the pump off and resume heating after its own
   confirmed shutdown within the same MQTT session and master ownership.
 - **External thermostat**, **Room thermistor** or unknown sensor. The panel
@@ -503,8 +506,8 @@ offset. The panel adjusts neighbouring entries as needed to keep this order.
   caused by the room warming above target. Manually switching CV off or
   lowering the target does not trigger a drop.
 
-Offsets stay between −5 and +5 K. CV still turns on below target, turns off
-above it and keeps its state at equality. Manual shutdown pauses automatic
+Offsets stay between −5 and +5 K. The same `cv_margin` switching margin
+applies with Auto enabled. Manual shutdown pauses automatic
 control until you switch CV back on.
 
 Daytime adjustments are temporary. Only adjustments requested and confirmed

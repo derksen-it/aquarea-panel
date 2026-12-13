@@ -443,12 +443,15 @@ class ControlTest(unittest.TestCase):
     def test_automatic_room_comparison_and_target_edits(self):
         self.enable_room_control()
         self.assert_no_commands()  # Equality keeps Heat + Tank.
-        self.room_temperature("20.1")
-        self.automatic_mode(3)
-        for temperature in ("20.1", "21", "20"):
+        for temperature in ("20.1", "20.19"):
             self.room_temperature(temperature)
-            self.assert_no_commands()  # Same demand/equality cannot resend.
-        self.room_temperature("19.9")
+            self.assert_no_commands()
+        self.room_temperature("20.2")
+        self.automatic_mode(3)
+        for temperature in ("21", "20.1", "20", "19.9", "19.81"):
+            self.room_temperature(temperature)
+            self.assert_no_commands()
+        self.room_temperature("19.8")
         self.automatic_mode(4)
         self.command("target 195")
         self.automatic_mode(3)
@@ -462,9 +465,11 @@ class ControlTest(unittest.TestCase):
         self.assertFalse(self.command()["inputs_known"])
         self.room_temperature("21")
         self.assert_no_commands()  # No fallback to the saved target with a listen topic selected.
-        self.client.publish("sensors/test_room/target_temperature", "20", qos=1).wait_for_publish(3)
+        self.client.publish("sensors/test_room/target_temperature", "20.8", qos=1).wait_for_publish(3)
         self.automatic_mode(3)
-        self.client.publish("sensors/test_room/target_temperature", "22", qos=1).wait_for_publish(3)
+        self.client.publish("sensors/test_room/target_temperature", "21.1", qos=1).wait_for_publish(3)
+        self.assert_no_commands()
+        self.client.publish("sensors/test_room/target_temperature", "21.2", qos=1).wait_for_publish(3)
         self.automatic_mode(4)
         self.client.publish("sensors/test_room/target_temperature", "bad", qos=1).wait_for_publish(3)
         self.room_temperature("30")

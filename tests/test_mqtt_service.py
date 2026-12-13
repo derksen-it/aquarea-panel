@@ -52,6 +52,7 @@ int main(void) {
         if (sscanf(line, "start_on %d", &value) == 1) ok = panel_settings_save_powerful_enabled(false, value != 0);
         if (sscanf(line, "stop_on %d", &value) == 1) ok = panel_settings_save_powerful_enabled(true, value != 0);
         if (sscanf(line, "cutoff %d", &value) == 1) ok = panel_settings_save_powerful_stop(value);
+        if (sscanf(line, "margin %d", &value) == 1) ok = panel_settings_save_cv_margin(value);
         if (sscanf(line, "boost %d", &value) == 1) ok = panel_settings_save_powerful_threshold(value);
         if (sscanf(line, "prevent %d", &value) == 1) ok = panel_settings_save_independent_tank_control(value != 0);
         if (sscanf(line, "tank_goal %d", &value) == 1) ok = panel_settings_save_tank_target(value);
@@ -312,20 +313,20 @@ class ServiceTests(unittest.TestCase):
         target = "sensors/office/target_temperature"
         for key, value in (("heishamon", "bad host"), ("room_sensor", sensor), ("target_topic", "bad"),
                            ("room_target", "19.5"), ("powerful_delta", "0.3"), ("powerful_start_on", "2"), ("tank_target", "99"),
-                           ("prevent_tank_heating", "1"), ("mqtt", "internal")):
+                           ("cv_margin", "invalid"), ("prevent_tank_heating", "1"), ("mqtt", "internal")):
             observer.publish(root + key, value, qos=1, retain=True).wait_for_publish(3)
         observer.publish(target, "invalid", qos=1, retain=True).wait_for_publish(3)
         config = f"aquarea-settings-v1\nmqtt=external 127.0.0.1:{port}\n"
         self.path.with_suffix(".conf.mqtt").write_text(config)
         for suffix, value in (("room", "room_sensor=sensors/other/temperature"), ("target", "room_target=200"),
                               ("listen", f"target_topic={target} 217"), ("tank", "tank_target=58"),
-                              ("boost", "powerful_delta=15")):
+                              ("margin", "cv_margin=3"), ("boost", "powerful_delta=15")):
             self.path.with_suffix(".conf." + suffix).write_text(f"aquarea-settings-v1\n{value}\n")
         first = self.start_service()
         self.until(lambda: self.command(first)["master"] and self.command(first)["prevent"])
         expected = {"room_sensor": sensor, "target_topic": target, "heishamon": "None", "room_target": "19.5",
                     "curve_offsets": "050,050,050,050,050,351,351,351,351,351",
-                    "curve_auto": "0", "powerful_start_on": "1", "powerful_stop_on": "1",
+                    "cv_margin": "0.3", "curve_auto": "0", "powerful_start_on": "1", "powerful_stop_on": "1",
                     "powerful_stop": "0.5", "powerful_delta": "1.5", "tank_target": "58", "prevent_tank_heating": "1"}
         def retained(topic, value):
             _, messages = self.connect(port, topic)
@@ -344,10 +345,13 @@ class ServiceTests(unittest.TestCase):
         mqtt_path.write_text(config)
         start_path = self.path.with_suffix(".conf.pstart")
         start_path.write_text("aquarea-settings-v1\npwr_start_on=0\n")
+        margin_path = self.path.with_suffix(".conf.margin")
+        margin_path.write_text("aquarea-settings-v1\ncv_margin=4\n")
         second = self.start_service()
         self.until(lambda: self.command(second)["master"] and not self.command(first)["master"])
         self.until(lambda: self.command(second)["target"] == 21.7)
         self.until(lambda: "pwr_start_on=1" in start_path.read_text())
+        self.until(lambda: "cv_margin=3" in margin_path.read_text())
         edits = (("host 127.0.0.1:1", "heishamon", "127.0.0.1:1", "", "heishamon=127.0.0.1:1"),
                  ("sensor sensors/hall/temperature", "room_sensor", "sensors/hall/temperature", ".room",
                   "room_sensor=sensors/hall/temperature"),
@@ -355,6 +359,7 @@ class ServiceTests(unittest.TestCase):
                  ("start_on 0", "powerful_start_on", "0", ".pstart", "pwr_start_on=0"),
                  ("stop_on 0", "powerful_stop_on", "0", ".pstop", "pwr_stop_on=0"),
                  ("cutoff 4", "powerful_stop", "0.4", ".stop", "powerful_stop=4"),
+                 ("margin 2", "cv_margin", "0.2", ".margin", "cv_margin=2"),
                  ("boost 20", "powerful_delta", "2.0", ".boost", "powerful_delta=20"),
                  ("target 225", "room_target", "22.5", ".target", "room_target=225"),
                  ("tank_goal 60", "tank_target", "60", ".tank", "tank_target=60"),
@@ -727,6 +732,31 @@ class ServiceTests(unittest.TestCase):
         self.assertEqual(self.command(first)['panels'], 1)
         self.assertTrue(self.command(first, 'heating 4')['ok'])
         self.assertEqual(commands.get(timeout=3).payload, b'4')
+
+    def test_hidden_margin_default_and_live_water_control(self):
+        port = self.start_broker()
+        observer, commands = self.connect(port)
+        topic = "aquarea_panel/service_test/cv_margin"
+        sensor = "sensors/office/temperature"
+        for key, value in (("Z1_Sensor_Settings", "0"), ("Operating_Mode_State", "4"),
+                           ("Heatpump_State", "1"), ("Defrosting_State", "0"), ("Error", "No error")):
+            self.feedback(observer, "main/" + key, value)
+        for suffix, value in (("mqtt", f"mqtt=external 127.0.0.1:{port}"),
+                              ("room", f"room_sensor={sensor}"), ("target", "room_target=200")):
+            self.path.with_suffix(".conf." + suffix).write_text(f"aquarea-settings-v1\n{value}\n")
+        _, changes = self.connect(port, topic)
+        service = self.start_service()
+        self.until(lambda: self.command(service)["master"])
+        self.assertEqual(changes.get(timeout=5).payload, b"0.2")
+        margin = self.path.with_suffix(".conf.margin")
+        self.until(lambda: margin.exists() and "cv_margin=2" in margin.read_text())
+        observer.publish(topic, "0.4", qos=1, retain=True).wait_for_publish(3)
+        self.until(lambda: "cv_margin=4" in margin.read_text())
+        observer.publish(sensor, "20.3", qos=1).wait_for_publish(3)
+        self.until(lambda: self.command(service)["room"] == 20.3)
+        self.assertTrue(commands.empty())
+        observer.publish(sensor, "20.4", qos=1).wait_for_publish(3)
+        self.assertEqual(commands.get(timeout=3).payload, b"3")
 
     def test_automatic_room_control_only_publishes_from_current_master(self):
         external = self.start_broker()

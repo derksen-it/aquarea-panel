@@ -147,12 +147,14 @@ static void curve_case(const char *name) {
     if (!strcmp(name, "curve_heat_only") || !strcmp(name, "curve_off")) {
         bool heat = !strcmp(name, "curve_heat_only");
         if (heat) feedback("Operating_Mode_State", "0");
-        room_reading("20.1"); tick(); expect(0,heat ? "SetHeatpump" : "SetOperationMode",heat ? 0 : 3);
+        room_reading("20.1"); tick(); assert(!sends);
+        room_reading("20.2"); tick(); expect(0,heat ? "SetHeatpump" : "SetOperationMode",heat ? 0 : 3);
         assert(sends==1 && saved(200)==0);
         drain_function(); tick(); expect(1,shift,-1);
         assert(saved(200)==0); confirm(); assert(saved(200)==-1 && saved(195)==-1 && saved(205)==0);
         now_ms+=hour; tick(); assert(sends==2);
-        room_reading("19.9"); tick(); expect(2,heat ? "SetHeatpump" : "SetOperationMode",heat ? 1 : 4);
+        room_reading("19.9"); tick(); assert(sends==2);
+        room_reading("19.8"); tick(); expect(2,heat ? "SetHeatpump" : "SetOperationMode",heat ? 1 : 4);
         drain_function(); return;
     }
     if (!strcmp(name, "curve_lower_target")) {

@@ -199,11 +199,14 @@ static bool room_ready(const panel_hm_snapshot_t *view, const panel_room_control
         (!view->error_known || !strcmp(view->error, "No error"));
 }
 
+/* Water control only. Compute both thresholds in tenths without rounding the sensor. */
 static int room_demand(const panel_room_control_input_t *input)
 {
-    if (input->temperature.value > input->target.value) return 3;
-    if (input->temperature.value < input->target.value) return 4;
-    return 0; /* Exact equality keeps the present state. */
+    if (!input->temperature.known || !input->target.known) return 0;
+    int target = (int)lroundf(input->target.value * 10);
+    if (input->temperature.value >= (target + input->cv_margin_tenths) / 10.0f) return 3;
+    if (input->temperature.value <= (target - input->cv_margin_tenths) / 10.0f) return 4;
+    return 0;
 }
 
 static bool automatic_switch_current(const panel_hm_snapshot_t *view, bool dispatch)
@@ -212,7 +215,7 @@ static bool automatic_switch_current(const panel_hm_snapshot_t *view, bool dispa
     panel_room_control_input_t room;
     panel_room_control_input(&room);
     int demand = room_demand(&room);
-    /* Equality preserves an already dispatched change, but cannot start one. */
+    /* Inside the margin, allow confirmation but never start a switch. */
     return f[PANEL_HM_ZONE_SENSOR].known && f[PANEL_HM_ZONE_SENSOR].value == 0 &&
         !cv_manual_paused && room.temperature.known && room.target.known &&
         (demand == function_change.demand || (!dispatch && !demand)) &&
