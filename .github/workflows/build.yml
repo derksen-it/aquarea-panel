@@ -1,0 +1,86 @@
+name: Build panels, test and install Android
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  desktop:
+    name: Desktop build and tests
+    if: github.ref == 'refs/heads/main'
+    runs-on: [self-hosted, Linux, X64]
+    concurrency: desktop-tests
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - &locate-idf
+        name: Locate ESP-IDF
+        run: |
+          if [[ -z "${IDF_PATH:-}" ]]; then
+            for idf in "$HOME/esp-idf" "$HOME/Projects/git/esp32/esp-idf" "$PWD/../esp-idf"; do
+              if [[ -f "$idf/export.sh" && -f "$idf/components/partition_table/gen_esp32part.py" ]]; then
+                echo "IDF_PATH=$idf" >> "$GITHUB_ENV"
+                break
+              fi
+            done
+          fi
+
+      - name: Build desktop and prepare tests
+        run: |
+          ./build.sh desktop
+          python3 -m venv .venv
+          .venv/bin/python -m pip install -r scripts/requirements.txt
+
+      - name: Run all tests
+        run: |
+          # Clang includes the sanitizer runtimes missing from the runner's GCC installation.
+          export HOST_CC="${HOST_CC:-clang}"
+          failed=0
+          for test in tests/test_*.py; do
+            echo "::group::$test"
+            .venv/bin/python "$test" || { echo "::error::$test failed"; failed=1; }
+            echo "::endgroup::"
+          done
+          exit "$failed"
+
+  android:
+    name: Android build and install
+    needs: desktop
+    runs-on: [self-hosted, Linux, X64]
+    concurrency: android-tablet
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Build, install and launch on the tablet
+        run: |
+          key="$HOME/Projects/etc/aquarea-panel/debug.keystore"
+          test -s "$key" || { echo "::error::Missing signing key at $key"; exit 1; }
+          ./install-android.sh
+
+  firmware:
+    name: Build ${{ matrix.target }} firmware
+    if: github.ref == 'refs/heads/main'
+    runs-on: [self-hosted, Linux, X64]
+    concurrency: firmware-${{ matrix.target }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [p4, s3]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - *locate-idf
+      - name: Build firmware
+        run: ./build.sh ${{ matrix.target }}
