@@ -762,11 +762,14 @@ of the ESP32 firmware uploader.
 
 ### Wireless installation
 
-Pair the tablet with ADB on the installing machine. Create
+Pair the tablet once with ADB on each installing machine. Create
 `~/Projects/etc/aquarea-panel/tablet` with one line containing the wireless
 debugging address and the device serial separated by a space, for example
 `192.0.2.10:40000 EXAMPLE123`. Use the connection port shown on the
-Wireless debugging screen. Run `./install-android.sh` to build, verify the
+Wireless debugging screen. The pairing dialog uses a temporary port.
+If the configured connection fails, the installer looks for another ADB
+connection port advertised for the same IP address and serial via mDNS.
+Run `./install-android.sh` to build, verify the
 device serial, install and launch the app.
 
 ### Connect the tablet
