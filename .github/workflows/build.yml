@@ -9,9 +9,28 @@ permissions:
   contents: read
 
 jobs:
+  android:
+    name: Android build and install
+    if: github.ref == 'refs/heads/main'
+    runs-on: [self-hosted, Linux, X64]
+    concurrency: android-tablet
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Build, install and launch on the tablet
+        run: |
+          key="$HOME/Projects/etc/aquarea-panel/debug.keystore"
+          test -s "$key" || { echo "::error::Missing signing key at $key"; exit 1; }
+          ./install-android.sh
+
   desktop:
     name: Desktop build and tests
-    if: github.ref == 'refs/heads/main'
+    needs: android
+    # Keep testing when the tablet is offline.
+    if: ${{ !cancelled() && github.ref == 'refs/heads/main' }}
     runs-on: [self-hosted, Linux, X64]
     concurrency: desktop-tests
     timeout-minutes: 30
@@ -50,26 +69,10 @@ jobs:
           done
           exit "$failed"
 
-  android:
-    name: Android build and install
-    needs: desktop
-    runs-on: [self-hosted, Linux, X64]
-    concurrency: android-tablet
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-
-      - name: Build, install and launch on the tablet
-        run: |
-          key="$HOME/Projects/etc/aquarea-panel/debug.keystore"
-          test -s "$key" || { echo "::error::Missing signing key at $key"; exit 1; }
-          ./install-android.sh
-
   firmware:
     name: Build ${{ matrix.target }} firmware
-    if: github.ref == 'refs/heads/main'
+    needs: desktop
+    if: ${{ !cancelled() && github.ref == 'refs/heads/main' }}
     runs-on: [self-hosted, Linux, X64]
     concurrency: firmware-${{ matrix.target }}
     timeout-minutes: 45
