@@ -154,10 +154,7 @@ static bool number(const char *text, float minimum, float maximum, bool integer,
 static panel_room_snapshot_t room_model, target_model;
 static panel_hm_reading_t local_room_target;
 static uint64_t room_control_revision;
-static struct {
-    bool pending;
-    int tenths;
-} target_publication;
+static bool target_pending;
 
 void panel_room_set_powerful_enabled(bool start, bool stop)
 {
@@ -273,7 +270,7 @@ static bool external_select(panel_room_snapshot_t *source, const char *topic, bo
     if (!topic || (*topic && !(target ? panel_target_topic_valid(topic) : panel_room_topic_valid(topic)))) return false;
     pthread_mutex_lock(&mutex);
     if (strcmp(source->selected, topic)) {
-        if (target) target_publication.pending = false;
+        if (target) target_pending = false;
         powerful_edit = 0;
         ++room_control_revision;
         strcpy(source->selected, topic);
@@ -311,7 +308,7 @@ static bool external_receive_locked(panel_room_snapshot_t *source, const char *t
     if (!strcmp(source->selected, topic)) {
         if (target && replay && !valid && shared_target_tenths) return true;
         if (target && valid) shared_target_received = true;
-        if (target) target_publication.pending = false;
+        if (target) target_pending = false;
         if (target && (source->temperature.known != valid ||
             (valid && source->temperature.value != value)))
             target_changed(reading, source->temperature.known && !replay);
@@ -363,8 +360,7 @@ void panel_target_local(int tenths)
     if (!previous.known || previous.value != local_room_target.value)
         target_changed(local_room_target, true);
     target_model.temperature = local_room_target;
-    target_publication.pending = *target_model.selected != 0;
-    target_publication.tenths = tenths;
+    target_pending = *target_model.selected != 0;
     if (*target_model.selected) {
         shared_target_tenths = tenths;
         shared_target_received = true;
@@ -379,21 +375,6 @@ void panel_target_local(int tenths)
     pthread_mutex_unlock(&mutex);
 }
 
-bool panel_target_take_publication(char *topic, size_t capacity, int *tenths)
-{
-    if (!topic || !capacity || !tenths) return false;
-    pthread_mutex_lock(&mutex);
-    bool ready = target_publication.pending && *target_model.selected &&
-                 strlen(target_model.selected) < capacity;
-    if (ready) {
-        strcpy(topic, target_model.selected);
-        *tenths = target_publication.tenths;
-        target_publication.pending = false;
-    }
-    pthread_mutex_unlock(&mutex);
-    return ready;
-}
-
 void panel_target_receive_local(int tenths, bool replay)
 {
     if (tenths < 50 || tenths > 350) return;
@@ -406,11 +387,11 @@ void panel_target_receive_local(int tenths, bool replay)
     pthread_mutex_unlock(&mutex);
 }
 
-bool panel_target_seed(char topic[PANEL_ROOM_TOPIC_MAX + 1], int *tenths)
+bool panel_target_publication(char topic[PANEL_ROOM_TOPIC_MAX + 1], int *tenths, bool seed)
 {
     pthread_mutex_lock(&mutex);
-    bool ready = !shared_target_received && *target_model.selected && shared_target_tenths &&
-                 target_model.temperature.known && !target_publication.pending;
+    bool ready = (target_pending || (seed && !shared_target_received)) &&
+                 *target_model.selected && shared_target_tenths && target_model.temperature.known;
     if (ready) {
         strcpy(topic, target_model.selected);
         *tenths = shared_target_tenths;
@@ -419,11 +400,13 @@ bool panel_target_seed(char topic[PANEL_ROOM_TOPIC_MAX + 1], int *tenths)
     return ready;
 }
 
-void panel_target_seeded(const char *topic, int tenths)
+void panel_target_published(const char *topic, int tenths)
 {
     pthread_mutex_lock(&mutex);
-    if (!strcmp(topic, target_model.selected) && tenths == shared_target_tenths)
+    if (!strcmp(topic, target_model.selected) && tenths == shared_target_tenths) {
+        target_pending = false;
         shared_target_received = true;
+    }
     pthread_mutex_unlock(&mutex);
 }
 
@@ -656,6 +639,8 @@ static bool receive_locked(const char *name, const void *payload, size_t length,
             definitions[field].maximum, definitions[field].integer, &value);
         /* Keep resets even when a short transition falls between broker ticks. */
         if ((field == PANEL_HM_ZONE_REQUEST && (!known || !reading->known || reading->value != value)) ||
+            (field == PANEL_HM_POWER_STATE && (!known || (value == 0 && reading->value != 0))) ||
+            (field == PANEL_HM_MODE && (!known || (value != reading->value && value != 0 && value != 4))) ||
             ((field == PANEL_HM_VALVE || field == PANEL_HM_DEFROST) && (!known || value == 1)))
             ++curve_reset;
         if ((field == PANEL_HM_MODE || field == PANEL_HM_VALVE) && known && reading->known && reading->value != value) {
@@ -891,7 +876,7 @@ void panel_heishamon_transport_lost(void)
     if (pthread_mutex_lock(&mutex) != 0) return;
     powerful_edit = 0;
     tank_goal.published_this_session = false;
-    target_publication.pending = false;
+    target_pending = false;
     prevention.synced = false;
     shared_target_received = false;
     room_model.temperature.known = false;

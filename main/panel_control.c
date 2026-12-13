@@ -56,6 +56,8 @@ static struct {
     uint64_t elapsed, last;
     bool active, running, restore, lower, was_at_or_below;
     int target, stored;
+    int superseded_offset;
+    uint64_t superseded_deadline, superseded_revision;
 } auto_curve;
 
 static bool night_time(void)
@@ -217,13 +219,6 @@ static bool queue_request(panel_cv_action_t action, int value, const panel_hm_sn
     panel_master_snapshot(&master);
     if (action == PANEL_CV_HEATING && !(function_change.active && function_change.tank) && !master.master) return false;
     if (owned && !master.master) return false;
-    /* A pending autonomous tank target must not hold up an explicit CV change. */
-    if (action == PANEL_CV_HEATING && request.phase != CV_IDLE && request.owned &&
-        request.action == PANEL_CV_TANK_TARGET) {
-        panel_master_cancel_cv();
-        request.phase = CV_IDLE;
-        tank_control.attempted = false;
-    }
     if (request.phase != CV_IDLE) return false;
     if (action == PANEL_CV_TANK_TARGET && !owned) tank_failed = false;
     if (!force_publish && view->fields[field].value == value) {
@@ -546,13 +541,33 @@ static void prepare_auto_curve(const panel_hm_snapshot_t *view)
     }
     uint64_t now = panel_now_ms();
     int target = (int)lroundf(room.target.value * 10);
-    if (!auto_curve.active || auto_curve.target != target ||
+    if (!auto_curve.active ||
         auto_curve.master_generation != owner.generation || auto_curve.mqtt_generation != view->mqtt_generation) {
         memset(&auto_curve, 0, sizeof(auto_curve));
-        auto_curve.active = auto_curve.restore = true;
+        auto_curve.active = true;
         auto_curve.master_generation = owner.generation;
         auto_curve.mqtt_generation = view->mqtt_generation;
+    }
+    if (auto_curve.target != target) {
         auto_curve.target = target;
+        auto_curve.restore = true;
+        /* Cancelling a queued shift cannot recall a command already on the wire.
+         * Watch for its exact feedback within the original confirmation window. */
+        if (request.phase == CV_WAITING && request.action == PANEL_CV_SHIFT && request.owned &&
+            request.master_generation == owner.generation && request.mqtt_generation == view->mqtt_generation) {
+            auto_curve.superseded_offset = request.value;
+            auto_curve.superseded_revision = request.revision;
+            auto_curve.superseded_deadline = request.deadline;
+        }
+    }
+    if (now < auto_curve.superseded_deadline && view->curve_correction.value == auto_curve.superseded_offset) {
+        bool matches;
+        uint64_t revision = panel_heishamon_mqtt_revision(PANEL_HM_ZONE_REQUEST,
+            auto_curve.superseded_offset, &matches);
+        if (matches && revision > auto_curve.superseded_revision) {
+            auto_curve.superseded_deadline = 0;
+            auto_curve.restore = true;
+        }
     }
     if (room.configuration_revision != auto_curve.configuration) {
         auto_curve.configuration = room.configuration_revision;
@@ -749,12 +764,12 @@ void panel_control_broker_tick(void)
 {
     panel_presence_tick();
     pthread_mutex_lock(&mutex);
-    static uint64_t seed_after, retry_after;
+    static uint64_t seed_after, retry_after, target_retry_after;
     uint64_t now = panel_now_ms();
     if (!request.available) {
         discard_powerful_edit();
         seed_after = now + 2000;
-        retry_after = 0;
+        retry_after = target_retry_after = 0;
     }
     /* Give retained delivery time to arrive before seeding an empty broker. */
     bool enabled, publish;
@@ -769,12 +784,10 @@ void panel_control_broker_tick(void)
     request.available = true;
     char target_topic[PANEL_ROOM_TOPIC_MAX + 1];
     int target_tenths;
-    if (panel_target_take_publication(target_topic, sizeof(target_topic), &target_tenths))
-        panel_mqtt_broker_publish_target(target_topic, target_tenths);
-    else if (seed && now >= retry_after && panel_target_seed(target_topic, &target_tenths)) {
+    if (now >= target_retry_after && panel_target_publication(target_topic, &target_tenths, seed)) {
         if (panel_mqtt_broker_publish_target(target_topic, target_tenths))
-            panel_target_seeded(target_topic, target_tenths);
-        else retry_after = now + 5000;
+            panel_target_published(target_topic, target_tenths);
+        else target_retry_after = now + 5000;
     }
     panel_hm_snapshot_t view;
     panel_heishamon_snapshot(panel_now_ms(), &view);

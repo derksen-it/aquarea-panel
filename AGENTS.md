@@ -42,7 +42,10 @@
 - panel_curve.h represents 5.0–35.0 °C targets in tenths using ten ordered
   first-target thresholds for −4 through +5 K. Encode as one CSV of ten
   three-digit numbers, with 351 for an unreachable level. Start at 0 K for
-  every target. Show saved values for 16–22 °C every half degree in details.
+  every target. If the target changes with an automatic shift in flight,
+  check for fresh matching MQTT feedback until the original deadline.
+  Restore the current target's offset if the superseded command arrives.
+  Show saved values for 16–22 °C every half degree in details.
 - Restore the saved offset when Auto starts or the target changes. Raise by
   1 K after 60 active CV minutes below target without a room temperature rise.
   Compressor stops pause timing. Reset on any rise, target or offset change,
@@ -1035,8 +1038,10 @@ Confirmed in two full-data publications:
   existing target_topic NVS and desktop .listen storage for compatibility.
 - Successful local room-target saves stage one latest outbound state value on
   the selected sensors/+/target_temperature topic. None uses the shared room_target.
-  The existing broker thread consumes it and publishes decimal Celsius with
-  QoS 0 and retain=true. Pump command publication remains retain=false.
+  The broker thread publishes decimal Celsius with QoS 0 and retain=true.
+  If the transport rejects a publication, retry the latest pending target
+  after five seconds. Clear only the matching topic and value on success.
+  Pump commands remain non-retained and do not use this retry path.
 - The model owns the pending local edit and updates its target discovery value.
   Incoming target publications never stage outbound state, and a newer incoming
   selected value cancels an unsent local edit. Topic changes and broker loss

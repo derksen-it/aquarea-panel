@@ -481,14 +481,17 @@ static void test_target_publication(void)
     int tenths;
     panel_target_select(selected);
     panel_target_restore_local(200, true);
-    assert(!panel_target_take_publication(topic, sizeof(topic), &tenths));
+    assert(!panel_target_publication(topic, &tenths, false));
     panel_heishamon_receive(selected, "21", 2, 1000);
-    assert(!panel_target_take_publication(topic, sizeof(topic), &tenths));
+    assert(!panel_target_publication(topic, &tenths, false));
     panel_target_local(215);
     panel_target_local(220);
-    assert(panel_target_take_publication(topic, sizeof(topic), &tenths));
+    assert(panel_target_publication(topic, &tenths, false));
     assert(!strcmp(topic, selected) && tenths == 220);
-    assert(!panel_target_take_publication(topic, sizeof(topic), &tenths));
+    panel_target_published(topic, 215);
+    assert(panel_target_publication(topic, &tenths, false) && tenths == 220);
+    panel_target_published(topic, tenths);
+    assert(!panel_target_publication(topic, &tenths, false));
     panel_target_select("");
     panel_target_select(selected);
     panel_room_snapshot_t state;
@@ -496,17 +499,17 @@ static void test_target_publication(void)
     assert(state.temperature.known && state.temperature.value == 22);
     panel_target_local(225);
     panel_heishamon_receive(selected, "23", 2, 1001);
-    assert(!panel_target_take_publication(topic, sizeof(topic), &tenths));
+    assert(!panel_target_publication(topic, &tenths, false));
     panel_target_local(235);
     panel_target_select("sensors/other/target_temperature");
-    assert(!panel_target_take_publication(topic, sizeof(topic), &tenths));
+    assert(!panel_target_publication(topic, &tenths, false));
     panel_target_select(selected);
     panel_target_local(245);
     panel_heishamon_transport_lost();
-    assert(!panel_target_take_publication(topic, sizeof(topic), &tenths));
+    assert(!panel_target_publication(topic, &tenths, false));
     panel_target_select("");
     panel_target_local(250);
-    assert(!panel_target_take_publication(topic, sizeof(topic), &tenths));
+    assert(!panel_target_publication(topic, &tenths, false));
 }
 
 static void test_shared_prevention(void)

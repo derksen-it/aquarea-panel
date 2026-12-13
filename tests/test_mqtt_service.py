@@ -150,15 +150,18 @@ class WireProxy:
         client, server = pair['client'], pair['server']
         try:
             while not self.stop.is_set():
-                readable, _, _ = select.select([client, server], [], [], .05)
+                # Pausing replies must leave the panel's outbound path open.
+                # Keep delayed bytes in the socket until the test resumes it.
+                sources = [client, server] if pair['resume'].is_set() else [client]
+                readable, _, _ = select.select(sources, [], [], .05)
                 for source in readable:
+                    if source is server and not pair['resume'].is_set():
+                        continue
                     data = source.recv(65536)
                     if not data:
                         return
                     if source is server and pair['mute'].is_set():
                         continue
-                    if source is server and not pair['resume'].wait(timeout=3):
-                        return
                     (server if source is client else client).sendall(data)
         except (OSError, ValueError):
             pass

@@ -37,7 +37,12 @@ bool panel_mqtt_broker_publish_owned_command(const char *topic, const char *payl
 bool panel_mqtt_broker_publish_tank_function_command(const char *topic, const char *payload, uint64_t deadline, uint64_t session) {
     return panel_mqtt_broker_publish_command(topic, payload, deadline, session);
 }
-bool panel_mqtt_broker_publish_target(const char *topic, int tenths) { (void)topic; (void)tenths; return true; }
+static int target_attempts, last_target;
+bool panel_mqtt_broker_publish_target(const char *topic, int tenths) {
+    assert(!strcmp(topic, "sensors/room/target_temperature"));
+    last_target = tenths;
+    return ++target_attempts > 1;
+}
 bool panel_mqtt_broker_publish_prevention(bool enabled) { (void)enabled; return true; }
 bool panel_mqtt_broker_publish_tank_goal(int value) { assert(value >= 40 && value <= 75); ++publications; return true; }
 static void feedback(const char *name, const char *value) {
@@ -113,6 +118,32 @@ static void curve_case(const char *name) {
     panel_room_set_curve_auto(true);
     tick();
     assert(!panel_control_adjust_curve(1));
+    if (!strcmp(name, "curve_late_feedback") || !strcmp(name, "curve_expired_feedback")) {
+        panel_curve_learn(205, 2);
+        panel_target_local(205); tick(); expect(0, shift, 2);
+        panel_target_local(200); tick(); tick(); assert(sends == 1);
+        feedback("Z1_Heat_Request_Temp", "1"); tick(); assert(sends == 1);
+        if (!strcmp(name, "curve_expired_feedback")) {
+            now_ms += 15000;
+            confirm(); tick(); assert(sends == 1 && saved(200) == 0);
+            return;
+        }
+        confirm(); tick(); expect(1, shift, 0);
+        confirm(); tick(); assert(sends == 2 && saved(200) == 0 && saved(205) == 2);
+        return;
+    }
+    if (!strcmp(name, "curve_power_cycle") || !strcmp(name, "curve_mode_cycle")) {
+        now_ms += hour - 1; tick(); assert(!sends);
+        if (!strcmp(name, "curve_power_cycle")) {
+            feedback("Heatpump_State", "0"); feedback("Heatpump_State", "1");
+        } else {
+            feedback("Operating_Mode_State", "3"); feedback("Operating_Mode_State", "4");
+        }
+        ++now_ms; tick(); assert(!sends);
+        now_ms += hour - 1; tick(); assert(!sends);
+        ++now_ms; tick(); expect(0, shift, 1);
+        return;
+    }
     if (!strcmp(name, "curve_heat_only") || !strcmp(name, "curve_off")) {
         bool heat = !strcmp(name, "curve_heat_only");
         if (heat) feedback("Operating_Mode_State", "0");
@@ -176,6 +207,20 @@ int main(int argc, char **argv) {
     feedback("Operating_Mode_State","3"); feedback("DHW_Temp","54"); feedback("DHW_Target_Temp","55");
     feedback("DHW_Heat_Delta","-8"); feedback("Heatpump_State","1"); feedback("Defrosting_State","0");
     feedback("ThreeWay_Valve_State","0"); feedback("Compressor_Freq","0"); tick(); assert(sends==0);
+    if (!strncmp(scenario, "target_retry", 12)) {
+        const char *topic = "sensors/room/target_temperature";
+        assert(panel_target_select(topic));
+        panel_master_test_allowed = false;
+        panel_target_local(200); tick(); assert(target_attempts == 1 && last_target == 200);
+        now_ms += 4999; tick(); assert(target_attempts == 1);
+        bool incoming = !strcmp(scenario, "target_retry_incoming");
+        bool newer = !strcmp(scenario, "target_retry_newer");
+        if (incoming) assert(panel_heishamon_receive(topic, "21", 2, now_ms));
+        if (newer) panel_target_local(205);
+        ++now_ms; tick(); now_ms += 6000; tick();
+        assert(target_attempts == (incoming ? 1 : 2) && last_target == (newer ? 205 : 200));
+        return 0;
+    }
     if (!strncmp(scenario,"curve_",6)) { curve_case(scenario); return 0; }
     if (!strncmp(scenario,"func_",5)) { function_case(scenario); return 0; }
     if (!strcmp(scenario,"manual_tank_off_no_restart")) {
@@ -345,7 +390,9 @@ int main(int argc, char **argv) {
     abort();
 }
 '''
-SCENARIOS = ("curve_heat_only", "curve_auto", "curve_guards", "curve_rise", "curve_pause", "curve_day",
+SCENARIOS = ("target_retry", "target_retry_newer", "target_retry_incoming",
+             "curve_late_feedback", "curve_expired_feedback", "curve_power_cycle", "curve_mode_cycle",
+             "curve_heat_only", "curve_auto", "curve_guards", "curve_rise", "curve_pause", "curve_day",
              "curve_off", "curve_lower_target", "curve_manual", "curve_restore", "manual_tank_off_no_restart", "resume_after_disconnect", "resume_after_handover",
              "startup_still_heating", "stop_at_goal", "switch_to_cv", "dip_before_stop",
              "unknown_activity", "defrost_at_goal", "stale_activity",
