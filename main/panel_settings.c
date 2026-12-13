@@ -435,9 +435,16 @@ void panel_settings_init(void)
     bool valid = panel_settings_normalize_host(stored, normalized, sizeof(normalized));
     pthread_mutex_lock(&mutex);
     memset(&state, 0, sizeof(state));
+#ifdef PANEL_MQTT_EXTERNAL_ONLY
+    /* An old internal profile may remember an inactive address. Never connect
+     * to it without an explicit selection on the tablet. */
+    state.mqtt_external = true;
+    if (mqtt_valid && mqtt_external) strcpy(state.mqtt_address, mqtt_address);
+#else
     /* A corrupt external configuration must not silently enable a listener. */
     state.mqtt_external = !mqtt_valid || mqtt_external;
     if (mqtt_valid) strcpy(state.mqtt_address, mqtt_address);
+#endif
     state.mqtt_revision = 1;
     state.powerful_threshold_tenths = threshold;
     state.powerful_stop_tenths = stop;
@@ -492,6 +499,11 @@ bool panel_settings_mqtt_address(const char *input, char *host, size_t capacity,
 
 bool panel_settings_save_mqtt(bool external, const char *address)
 {
+#ifdef PANEL_MQTT_EXTERNAL_ONLY
+    if (!external) return false;
+#else
+    if (external && address && !*address) return false;
+#endif
     if (!address) return false;
     char host[PANEL_SETTINGS_HOST_MAX + 1], normalized[PANEL_SETTINGS_HOST_MAX + 1] = "";
     int port;
@@ -499,10 +511,10 @@ bool panel_settings_save_mqtt(bool external, const char *address)
         if (!panel_settings_mqtt_address(address, host, sizeof(host), &port)) return false;
         int length = snprintf(normalized, sizeof(normalized), strchr(host, ':') ? "[%s]:%d" : "%s:%d", host, port);
         if (length <= 0 || (size_t)length >= sizeof(normalized)) return false;
-    } else if (external) return false;
+    }
     char stored[144];
     snprintf(stored, sizeof(stored), "%s %s", external ? "external" : "internal", normalized);
-    if (!panel_settings_mqtt_save(stored)) return false;
+    if (!panel_settings_mqtt_save(external && !*normalized ? "" : stored)) return false;
     pthread_mutex_lock(&mutex);
     bool changed = state.mqtt_external != external || (external && strcmp(state.mqtt_address, normalized));
     state.mqtt_external = external;

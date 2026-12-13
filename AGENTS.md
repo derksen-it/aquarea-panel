@@ -2,7 +2,7 @@
 
 ## Default for all current and future settings
 
-- Apply this rule to every new setting on desktop, P4 and S3. If you identify
+- Apply this rule to every new setting on desktop, Android, P4 and S3. If you identify
   a concrete problem with synchronizing a setting, explain the problem and ask
   the user before deciding how to handle it. The existing MQTT broker mode
   and address (`mqtt`) are the explicit local-only exception.
@@ -417,6 +417,29 @@ context in future sessions; later user instructions take precedence.
   `python3 tests/test_ota_upload.py`.
 - Do not add plan or report files unless requested.
 
+## Android tablet target
+
+- Build with `./build.sh android`. Keep native builds, the signing key and
+  APKs under ignored `build/android/`. Never commit signing material.
+  Use the SDK and NDK directly. Android does not depend on SDL or ESP-IDF.
+- Share the panel UI, controls, MQTT service, lease, settings and
+  desktop POSIX adapters. Keep Android eligible for CV master. Build with
+  PANEL_MQTT_EXTERNAL_ONLY. Never link the broker, offer internal mode or
+  open a listener on Android. Preserve an existing external address and
+  ignore inactive addresses from old internal profiles. Use system time
+  and private app storage. Clearing the broker address must persist and
+  disconnect without starting a listener. Use CLOCK_BOOTTIME on Android
+  so feedback expiry and command deadlines include device suspend time.
+- The UI thread owns LVGL and a single 720 × 720 RGB565 display. Draw and
+  map touch through the same centred square. Ignore touches in the margins.
+  Rotation must preserve the session. A connected-device foreground service
+  owns the workers independently of the view. Serialize shutdown and restart
+  off the UI thread, joining the old worker before resetting its stop flag.
+- Verify on an isolated emulator with simulated data. Check both orientations,
+  touch, persistence, the MQTT master heartbeat before and after pressing Home,
+  external MQTT, absence of a local listener and stop on task removal. Keep physical pump
+  commands and installations on real devices out of automated tests.
+
 ## Desktop GUI target
 
 - `targets/desktop/` is a standalone CMake project, independent of ESP-IDF.
@@ -484,7 +507,8 @@ context in future sessions; later user instructions take precedence.
 
 ## Feature parity — December 10, 2026
 
-- Desktop, P4, and S3 must provide the same application features. Share GUI,
+- Desktop, Android, P4 and S3 share application features except for the
+  external-only MQTT requirement on Android. Share GUI,
   MQTT configuration, HeishaMon processing, and future control logic; isolate
   platform lifecycle and hardware access. Both firmware targets now support OTA
   and rollback. Desktop uses the host network, not emulated Wi-Fi or firmware OTA.
@@ -1044,8 +1068,12 @@ Confirmed in two full-data publications:
   Pump commands remain non-retained and do not use this retry path.
 - The model owns the pending local edit and updates its target discovery value.
   Incoming target publications never stage outbound state, and a newer incoming
-  selected value cancels an unsent local edit. Topic changes and broker loss
-  discard pending sensor publications. The master fills missing retained values.
+  live value cancels an unsent local edit. Topic changes discard pending
+  sensor publications. Keep the latest explicit edit in RAM across failed
+  reconnects. Ignore retained sensor replay while the edit is pending or
+  already published in the same session. With no pending edit, a fresh
+  connection accepts the broker's retained value as usual. The master fills
+  missing retained values.
   The panel saves the latest valid selected target without keeping history.
   Internal broker retained state lives in RAM.
 - The original homey-graphs bridges used thermostat/+/target_temperature.

@@ -1,6 +1,5 @@
 #define _POSIX_C_SOURCE 200809L
 #include "panel_mqtt_desktop.h"
-#include "panel_mqtt_broker.h"
 #include "panel_mqtt_service.h"
 
 #include <pthread.h>
@@ -13,11 +12,10 @@
 
 static pthread_t worker;
 static bool started;
-static bool attempted;
 static atomic_bool exited;
 static atomic_bool stopping;
 
-static void *broker_thread(void *argument)
+static void *mqtt_thread(void *argument)
 {
     (void)argument;
     panel_mqtt_service_run();
@@ -30,15 +28,17 @@ static void *broker_thread(void *argument)
 
 int panel_mqtt_desktop_start(void)
 {
-    if (attempted) return -1;
+    if (started) return -1;
+    atomic_store(&exited, false);
+    atomic_store(&stopping, false);
+    panel_mqtt_service_prepare();
     signal(SIGPIPE, SIG_IGN);
-    int result = pthread_create(&worker, NULL, broker_thread, NULL);
+    int result = pthread_create(&worker, NULL, mqtt_thread, NULL);
     if (result != 0) {
-        fprintf(stderr, "Cannot start MQTT broker thread: %s\n", strerror(result));
+        fprintf(stderr, "Cannot start MQTT service thread: %s\n", strerror(result));
         return -1;
     }
     started = true;
-    attempted = true;
     return 0;
 }
 

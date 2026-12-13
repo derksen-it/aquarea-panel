@@ -198,12 +198,20 @@ class ServiceTests(unittest.TestCase):
         (directory / 'service.c').write_text(HARNESS)
         cls.binary = directory / 'service'
         curl = shlex.split(subprocess.check_output(['curl-config', '--libs'], text=True))
-        subprocess.run([*compiler, f'-DPANEL_MQTT_PORT={cls.local_port}', str(directory / 'service.c'),
-            *(str(ROOT / 'main' / name) for name in ['panel_mqtt_service.c', 'panel_mqtt_broker.c',
-                                                     'panel_heishamon.c', 'panel_control.c', 'panel_master.c']),
-            broker_library, str(DESKTOP / 'libaquarea_settings.a'), str(DESKTOP / 'libaquarea_cjson.a'),
-            '-L' + str(DESKTOP / 'client'), '-laquarea_mqtt_client', '-Wl,-rpath,' + str(DESKTOP / 'client'),
-            *curl, '-lm', discard, '-o', str(cls.binary)], check=True)
+        sources = [str(directory / 'service.c'),
+                   *(str(ROOT / 'main' / name) for name in ['panel_mqtt_service.c', 'panel_mqtt_broker.c',
+                                                            'panel_heishamon.c', 'panel_control.c', 'panel_master.c'])]
+        libraries = [str(DESKTOP / 'libaquarea_cjson.a'), '-L' + str(DESKTOP / 'client'),
+                     '-laquarea_mqtt_client', '-Wl,-rpath,' + str(DESKTOP / 'client'), *curl, '-lm', discard]
+        compiler.append(f'-DPANEL_MQTT_PORT={cls.local_port}')
+        subprocess.run([*compiler, *sources, broker_library, str(DESKTOP / 'libaquarea_settings.a'),
+                        *libraries, '-o', str(cls.binary)], check=True)
+        # Rebuild settings with the Android policy and deliberately omit the broker library.
+        cls.external_binary = directory / 'external-only'
+        subprocess.run([*compiler, '-DPANEL_MQTT_EXTERNAL_ONLY', *sources,
+                        '-I', str(DESKTOP / '_deps/panel_cjson-src'), str(ROOT / 'main/panel_settings.c'),
+                        str(DESKTOP / 'libaquarea_settings.a'), *libraries, '-o', str(cls.external_binary)],
+                       check=True)
 
     @classmethod
     def tearDownClass(cls):
@@ -250,10 +258,10 @@ class ServiceTests(unittest.TestCase):
         self.until(lambda: listening(port))
         return port
 
-    def start_service(self):
+    def start_service(self, binary=None):
         log_path = Path(self.directory.name) / f'service-{len(self.services)}.log'
         with log_path.open('w') as log:
-            process = subprocess.Popen([str(self.binary)], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+            process = subprocess.Popen([str(binary or self.binary)], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                 stderr=log, text=True, bufsize=1,
                 env=dict(os.environ, AQUAREA_SETTINGS_FILE=str(self.path)))
         self.service_logs[process.pid] = log_path
@@ -529,6 +537,74 @@ class ServiceTests(unittest.TestCase):
             self.command(service, f'external localhost:{external}')
             self.until(lambda: not listening(self.local_port))
             self.until(lambda: self.command(service)['available'])
+        self.assertTrue(commands.empty())
+
+    def test_tablet_external_only(self):
+        external = self.start_broker()
+        for index, config in enumerate((None, 'internal ', f'internal 127.0.0.1:{external}', 'invalid')):
+            self.path = Path(self.directory.name) / f'tablet-{index}.conf'
+            if config is not None:
+                self.path.with_suffix('.conf.mqtt').write_text(f'aquarea-settings-v1\nmqtt={config}\n')
+            panel = self.start_service(self.external_binary)
+            state = self.command(panel, 'internal')
+            self.assertFalse(state['ok'])
+            self.assertTrue(state['external'])
+            self.assertFalse(self.command(panel, 'external bad/address')['ok'])
+            time.sleep(.15)
+            self.assertFalse(self.command(panel)['available'])
+            self.assertFalse(listening(self.local_port))
+        self.assertTrue(self.command(panel, f'external 127.0.0.1:{external}')['ok'])
+        self.until(lambda: self.command(panel)['master'])
+        self.assertFalse(self.command(panel, 'internal')['ok'])
+        self.assertTrue(self.command(panel)['external'])
+        self.assertFalse(listening(self.local_port))
+        self.path = Path(self.directory.name) / 'saved.conf'
+        self.path.with_suffix('.conf.mqtt').write_text(f'aquarea-settings-v1\nmqtt=external 127.0.0.1:{external}\n')
+        saved = self.start_service(self.external_binary)
+        self.until(lambda: self.command(saved)['available'])
+        self.assertFalse(listening(self.local_port))
+
+    def test_tablet_clear_address_disconnects_and_stays_disconnected(self):
+        port = self.start_broker()
+        panel = self.start_service(self.external_binary)
+        self.assertTrue(self.command(panel, f'external 127.0.0.1:{port}')['ok'])
+        self.until(lambda: self.command(panel)['master'])
+        self.assertTrue(self.command(panel, 'external ')['ok'])
+        self.until(lambda: not self.command(panel)['available'])
+        self.assertFalse(self.command(panel)['master'])
+        self.assertEqual(self.path.with_suffix('.conf.mqtt').read_text(), 'aquarea-settings-v1\nmqtt=\n')
+        reopened = self.start_service(self.external_binary)
+        time.sleep(.4)
+        self.assertTrue(self.command(reopened)['external'])
+        self.assertFalse(self.command(reopened)['available'])
+        self.assertFalse(listening(self.local_port))
+        self.assertTrue(self.command(reopened, f'external 127.0.0.1:{port}')['ok'])
+        self.until(lambda: self.command(reopened)['master'])
+
+    def test_offline_target_survives_failed_reconnect_and_retained_replay(self):
+        port = free_port()
+        target = 'sensors/office/target_temperature'
+        root = 'aquarea_panel/service_test/'
+        self.path.with_suffix('.conf.mqtt').write_text(f'aquarea-settings-v1\nmqtt=external 127.0.0.1:{port}\n')
+        self.path.with_suffix('.conf.listen').write_text(f'aquarea-settings-v1\ntarget_topic={target} 200\n')
+        panel = self.start_service(self.external_binary)
+        log = self.service_logs[panel.pid]
+        self.until(lambda: 'Connecting to external MQTT' in log.read_text())
+        self.assertEqual(self.command(panel, 'target 215')['target'], 21.5)
+        self.until(lambda: log.read_text().count('Connecting to external MQTT') >= 2)
+        time.sleep(.15)
+        self.start_broker(port)
+        observer, commands = self.connect(port)
+        for topic, value in [(target, '20.0'), (root + 'room_target', '20.0'), (root + 'target_topic', target)]:
+            observer.publish(topic, value, qos=1, retain=True).wait_for_publish(3)
+        self.until(lambda: self.command(panel)['master'])
+        time.sleep(2.2)
+        for topic in (target, root + 'room_target'):
+            _, messages = self.connect(port, topic)
+            latest = messages.get(timeout=3)
+            self.assertTrue(latest.retain)
+            self.assertEqual(latest.payload, b'21.5')
+        self.assertEqual(self.command(panel)['target'], 21.5)
         self.assertTrue(commands.empty())
 
     def test_saved_external_mode_and_reconnect_never_start_internal_listener(self):

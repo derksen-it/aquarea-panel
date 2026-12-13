@@ -1,7 +1,8 @@
 # Aquarea Panel
 
 Build your own firmware for a Waveshare touchscreen panel on **Linux or macOS**.
-You can build the firmware without connecting a board.
+You can build the firmware without connecting a board. To use an Android tablet,
+skip the firmware setup and follow [Run on an Android tablet](#run-on-an-android-tablet).
 
 This project is still in development. It currently shows a thermostat home screen for space heating (CV) and hot water
 (TANK), with Wi-Fi, a built-in MQTT broker and wireless firmware updates on both boards.
@@ -230,7 +231,7 @@ not add historical logging, energy integration, or a database.
 
 ## Connect HeishaMon to the panel
 
-Open **Settings > MQTT** to choose **Internal broker** (the default) or
+On P4, S3 and desktop, open **Settings > MQTT** to choose **Internal broker** (the default) or
 **External broker**. The choice and external address persist across restarts.
 Choose External broker, enter an IP address or hostname (optionally `:port`,
 default `1883`), then finish editing with Enter, the keyboard checkmark, or Back.
@@ -238,6 +239,9 @@ The valid address is saved automatically and the internal listener stops before
 connecting to that server. Choosing Internal broker applies immediately, stops
 the external client and starts the panel's listener again. No application restart
 is needed for normal mode changes.
+
+On Android, enter the external broker address directly under **Settings > MQTT**.
+The Android app has no internal broker.
 
 Both modes receive HeishaMon readings, room sensors and shared room targets,
 and send the same control commands. In external mode, HeishaMon and the panel
@@ -294,7 +298,7 @@ Use `None` to explicitly clear a sensor selection or the HTTP address.
 
 ### Internal MQTT broker
 
-All targets include the same Espressif Mosquitto MQTT broker. In internal mode it listens on TCP
+P4, S3 and desktop include the same Espressif Mosquitto MQTT broker. In internal mode it listens on TCP
 port **1883** on firmware and **1884** on desktop, without a username, password,
 or TLS. No external broker is required.
 On P4 and S3 it starts once Wi-Fi has an IP address. On desktop it starts with the
@@ -356,6 +360,9 @@ topic. Publications use decimal Celsius, QoS 0 and retain enabled so subscribers
 can obtain the latest target. Received values never trigger an echo publication.
 With **None** selected, all panels use the shared `room_target`. With a
 target topic selected, manual edits update both `room_target` and that topic.
+If MQTT is unavailable, the running panel keeps your latest unsent edit
+through reconnect attempts. A newer live target or a change of topic
+cancels the pending edit.
 The panel saves the last valid target together with its selected topic.
 The master restores that topic if the broker has no valid retained value. After a restart it uses that target until another value
 arrives. The measured room temperature is never saved. Room control waits
@@ -509,7 +516,7 @@ control until you switch CV back on.
 Daytime adjustments are temporary. Only adjustments requested and confirmed
 at night update the saved table. Sunset alone saves nothing. The panel uses
 network time and calculates sunrise and sunset locally for Amsterdam. Desktop
-uses the system clock. Without valid time the panel skips saving new offsets.
+and Android use the system clock. Without valid time the panel skips saving new offsets.
 
 **Heat pump details** shows saved offsets from 16 to 22 °C in 0.5 °C steps.
 MQTT targets such as 20.3 °C have their own offset even when they fall
@@ -715,6 +722,63 @@ The copied P4 board support comes from the same P4 repository's
 
 See [LICENSE](LICENSE) for the Apache-2.0 license. Third-party components retain
 their own licenses. Project documentation and application text are in English.
+
+## Run on an Android tablet
+
+The Android app runs the same controls and master election as the desktop
+app. It fits the square panel to the shorter side of the screen and centres it
+between black bars in portrait and landscape. The display stays awake while
+the panel is visible. Android 8.0 (API 26) or later is required.
+
+### Build and install
+
+On Linux or macOS, install JDK 17, CMake 3.24 or newer, Ninja, zip and the
+Android SDK command-line tools. Set `ANDROID_HOME` to your SDK directory
+if it differs from `~/Android/Sdk` or `~/Library/Android/sdk`. With
+`sdkmanager` on your PATH, run these commands from the project root.
+
+```bash
+sdkmanager "platform-tools" "platforms;android-36" "build-tools;36.0.0" "ndk;28.2.13676358"
+./build.sh android
+```
+
+The first build downloads the pinned native dependencies. You can copy
+`build/android/aquarea-panel-arm64-v8a.apk` to an ARM64 tablet and open it
+there, or use ADB with USB debugging enabled.
+
+```bash
+adb install -r build/android/aquarea-panel-arm64-v8a.apk
+```
+
+The default build targets ARM64. For a 32-bit ARM tablet, run
+`ANDROID_ABI=armeabi-v7a ./build.sh android`. For an x86-64 emulator,
+use `ANDROID_ABI=x86_64`. Each APK name includes its ABI.
+
+This is a locally signed debug APK. Keep a private backup of
+`build/android/debug.keystore` before cleaning the build directory.
+Updates must use the same signing key to keep the existing installation
+and its app-private settings. The tablet uses Android app updates instead
+of the ESP32 firmware uploader.
+
+### Connect the tablet
+
+Android connects only to an external MQTT broker. Open **Settings → MQTT**
+and enter the same broker address as the other panels. The default port is
+`1883`. You can also use a P4 or S3 running its own broker, or a desktop
+panel on port `1884`. The tablet can become CV master on that broker.
+
+An upgrade keeps the saved external address. If you previously used the
+tablet's internal broker, choose a broker on another device and point
+HeishaMon and your other panels to it too. Until you enter a valid address,
+the tablet stays disconnected from MQTT. To disconnect later, clear the
+address and tap the checkmark or **Back**. The address stays empty after
+restarting the app.
+
+Press Home to leave the panel running. A foreground service keeps the
+network workers active while the interface is hidden. Remove Aquarea Panel
+from Recents to stop it. Android power management and network interruptions
+can still suspend communication. Keep a wall tablet powered and the panel
+visible for continuous operation. Open the app again after a tablet restart.
 
 ## Run the interface on your computer
 

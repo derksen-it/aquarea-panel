@@ -306,7 +306,10 @@ static bool external_receive_locked(panel_room_snapshot_t *source, const char *t
     }
     panel_hm_reading_t reading = {.known = valid, .value = value, .updated_ms = now};
     if (!strcmp(source->selected, topic)) {
-        if (target && replay && !valid && shared_target_tenths) return true;
+        /* A retained subscription snapshot may arrive before or after our first
+         * publish. Only live feedback can supersede an explicit pending edit. */
+        if (target && replay && (target_pending || shared_target_received ||
+                                 (!valid && shared_target_tenths))) return true;
         if (target && valid) shared_target_received = true;
         if (target) target_pending = false;
         if (target && (source->temperature.known != valid ||
@@ -876,7 +879,8 @@ void panel_heishamon_transport_lost(void)
     if (pthread_mutex_lock(&mutex) != 0) return;
     powerful_edit = 0;
     tank_goal.published_this_session = false;
-    target_pending = false;
+    /* Keep the unsent room preference across failed reconnect attempts.
+     * Changing the selected topic still cancels it. */
     prevention.synced = false;
     shared_target_received = false;
     room_model.temperature.known = false;

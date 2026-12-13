@@ -608,7 +608,7 @@ static bool mqtt_store(void);
 static void mqtt_mode_changed(lv_event_t *event)
 {
     (void)event;
-    bool external = lv_dropdown_get_selected(mqtt_mode) == 1;
+    bool external = !mqtt_mode || lv_dropdown_get_selected(mqtt_mode) == 1;
     if (external) {
         lv_obj_remove_flag(mqtt_address_label, LV_OBJ_FLAG_HIDDEN);
         lv_obj_remove_flag(mqtt_address, LV_OBJ_FLAG_HIDDEN);
@@ -616,7 +616,8 @@ static void mqtt_mode_changed(lv_event_t *event)
         lv_obj_add_flag(mqtt_address_label, LV_OBJ_FLAG_HIDDEN);
         lv_obj_add_flag(mqtt_address, LV_OBJ_FLAG_HIDDEN);
     }
-    lv_label_set_text(mqtt_description, external ? "Enter a broker address to connect." :
+    lv_label_set_text(mqtt_description, !mqtt_mode ? "Leave empty to disconnect." :
+                      external ? "Enter a broker address to connect." :
                       "HeishaMon connects directly to this panel.");
     lv_label_set_text(mqtt_message, "");
     mqtt_hide_keyboard(NULL);
@@ -625,12 +626,13 @@ static void mqtt_mode_changed(lv_event_t *event)
 
 static bool mqtt_store(void)
 {
-    bool external = lv_dropdown_get_selected(mqtt_mode) == 1;
+    bool external = !mqtt_mode || lv_dropdown_get_selected(mqtt_mode) == 1;
     const char *address = lv_textarea_get_text(mqtt_address);
     char host[PANEL_SETTINGS_HOST_MAX + 1];
     int port;
     bool valid_address = panel_settings_mqtt_address(address, host, sizeof(host), &port);
-    if (external && !valid_address) {
+    /* An empty field disconnects an external-only panel. */
+    if (external && !valid_address && (mqtt_mode || *address)) {
         lv_label_set_text(mqtt_message, "Enter a broker IP address or hostname, optionally with :port");
         return false;
     }
@@ -670,7 +672,7 @@ static void mqtt_keyboard_done(lv_event_t *event)
     if (lv_event_get_code(event) == LV_EVENT_CANCEL) {
         panel_settings_snapshot_t saved;
         panel_settings_snapshot(&saved);
-        lv_dropdown_set_selected(mqtt_mode, saved.mqtt_external ? 1 : 0);
+        if (mqtt_mode) lv_dropdown_set_selected(mqtt_mode, saved.mqtt_external ? 1 : 0);
         lv_textarea_set_text(mqtt_address, saved.mqtt_address);
         mqtt_mode_changed(NULL);
     } else if (!mqtt_store()) return;
@@ -697,6 +699,7 @@ static void open_mqtt_settings(lv_event_t *event)
     lv_obj_add_flag(mqtt_overlay, LV_OBJ_FLAG_CLICKABLE);
     label(mqtt_overlay, "MQTT settings", 32, 22,
           compact ? &lv_font_montserrat_24 : &lv_font_montserrat_32, TEXT);
+#ifndef PANEL_MQTT_EXTERNAL_ONLY
     label(mqtt_overlay, "Connection", 32, 130, body_font(), WATER);
     mqtt_mode = lv_dropdown_create(mqtt_overlay);
     lv_obj_set_pos(mqtt_mode, px(32), px(174));
@@ -710,9 +713,12 @@ static void open_mqtt_settings(lv_event_t *event)
     lv_obj_set_style_text_font(list, body_font(), 0);
     lv_obj_set_style_text_color(list, lv_color_hex(TEXT), 0);
     lv_obj_set_style_bg_color(list, lv_color_hex(CARD), 0);
-    mqtt_address_label = label(mqtt_overlay, "Broker IP / hostname", 32, 278, body_font(), WATER);
+#endif
+    int address_y = mqtt_mode ? 322 : 174;
+    mqtt_address_label = label(mqtt_overlay, mqtt_mode ? "Broker IP / hostname" : "External broker IP / hostname",
+                               32, address_y - 44, body_font(), WATER);
     mqtt_address = lv_textarea_create(mqtt_overlay);
-    lv_obj_set_pos(mqtt_address, px(32), px(322));
+    lv_obj_set_pos(mqtt_address, px(32), px(address_y));
     lv_obj_set_size(mqtt_address, px(656), px(64));
     lv_textarea_set_one_line(mqtt_address, true);
     lv_textarea_set_max_length(mqtt_address, PANEL_SETTINGS_HOST_MAX);
@@ -721,10 +727,10 @@ static void open_mqtt_settings(lv_event_t *event)
     lv_obj_set_style_text_color(mqtt_address, lv_color_hex(TEXT), 0);
     lv_obj_set_style_bg_color(mqtt_address, lv_color_hex(CARD), 0);
     lv_obj_set_style_border_color(mqtt_address, lv_color_hex(BORDER), 0);
-    mqtt_description = label(mqtt_overlay, "", 32, 426, body_font(), MUTED);
+    mqtt_description = label(mqtt_overlay, "", 32, address_y + 104, body_font(), MUTED);
     lv_obj_set_width(mqtt_description, px(656));
     lv_label_set_long_mode(mqtt_description, LV_LABEL_LONG_WRAP);
-    mqtt_message = label(mqtt_overlay, "", 32, 552, small_font(), MUTED);
+    mqtt_message = label(mqtt_overlay, "", 32, mqtt_mode ? 552 : 340, small_font(), MUTED);
     lv_obj_set_width(mqtt_message, px(656));
     lv_label_set_long_mode(mqtt_message, LV_LABEL_LONG_WRAP);
     back_button(mqtt_overlay, mqtt_leave);
@@ -739,15 +745,17 @@ static void open_mqtt_settings(lv_event_t *event)
     lv_obj_add_event_cb(mqtt_address, mqtt_edit_address, LV_EVENT_CLICKED, NULL);
 
     if (lv_group_get_default()) {
-        lv_group_add_obj(lv_group_get_default(), mqtt_mode);
+        if (mqtt_mode) lv_group_add_obj(lv_group_get_default(), mqtt_mode);
         lv_group_add_obj(lv_group_get_default(), mqtt_address);
     }
     panel_settings_snapshot_t settings;
     panel_settings_snapshot(&settings);
-    lv_dropdown_set_selected(mqtt_mode, settings.mqtt_external ? 1 : 0);
+    if (mqtt_mode) {
+        lv_dropdown_set_selected(mqtt_mode, settings.mqtt_external ? 1 : 0);
+        lv_obj_add_event_cb(mqtt_mode, mqtt_mode_changed, LV_EVENT_VALUE_CHANGED, NULL);
+    }
     lv_textarea_set_text(mqtt_address, settings.mqtt_address);
     mqtt_mode_changed(NULL);
-    lv_obj_add_event_cb(mqtt_mode, mqtt_mode_changed, LV_EVENT_VALUE_CHANGED, NULL);
     lv_obj_add_event_cb(mqtt_address, mqtt_address_changed, LV_EVENT_VALUE_CHANGED, NULL);
     lv_obj_add_event_cb(mqtt_address, mqtt_address_finished, LV_EVENT_DEFOCUSED, NULL);
     lv_obj_add_event_cb(mqtt_address, mqtt_address_finished, LV_EVENT_READY, NULL);

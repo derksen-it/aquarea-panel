@@ -93,6 +93,17 @@ class BuildScriptTest(unittest.TestCase):
                     ],
                 )
 
+    def test_android_profile_routes_to_sdk_builder_without_idf(self):
+        target = self.project / 'targets' / 'android'
+        target.mkdir(parents=True)
+        (target / 'build.sh').write_text('printf "%s" "$PWD" > "$AQUAREA_TEST_LOG"\n')
+        broken_idf = self.fake_idf(self.root / "esp-idf")
+        (broken_idf / "export.sh").write_text('exit 99\n')
+        self.environment['IDF_PATH'] = str(broken_idf)
+        result = self.invoke('android')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(Path(self.log.read_text()).resolve(), self.project.resolve())
+
     def test_missing_installation_reports_how_to_activate_idf(self):
         result = self.invoke('p4')
         self.assertNotEqual(result.returncode, 0)

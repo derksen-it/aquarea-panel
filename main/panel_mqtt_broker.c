@@ -9,7 +9,9 @@
 #include "panel_mqtt_tick.h"
 #include "panel_master.h"
 #include <string.h>
+#ifndef PANEL_MQTT_EXTERNAL_ONLY
 #include "mosq_broker.h"
+#endif
 #include <stdio.h>
 #ifdef ESP_PLATFORM
 #include "esp_log.h"
@@ -46,17 +48,6 @@ static size_t limited_length(const char *text, size_t limit)
     return length;
 }
 
-static int client_connected(const char *client, const char *username, const char *password, int length)
-{
-    (void)username; (void)password; (void)length;
-    char escaped[4 * CLIENT_LOG_LIMIT + 1];
-    size_t size = limited_length(client, CLIENT_LOG_LIMIT);
-    escape(client, size, CLIENT_LOG_LIMIT, escaped);
-    MQTT_LOG("CONNECT client=\"%s\"%s; authentication disabled", escaped,
-             size > CLIENT_LOG_LIMIT ? " [client truncated]" : "");
-    return 0;
-}
-
 void panel_mqtt_received(const char *client, const char *topic, const void *data, int length, int qos, int retain, bool external)
 {
     char escaped_payload[4 * PAYLOAD_LOG_LIMIT + 1];
@@ -80,15 +71,27 @@ void panel_mqtt_received(const char *client, const char *topic, const void *data
     }
 }
 
-static void received_message(char *client, char *topic, char *data, int length, int qos, int retain)
-{
-    panel_mqtt_received(client, topic, data, length, qos, retain, false);
-}
-
 void panel_mqtt_broker_tick(void)
 {
     panel_settings_sync_tick(panel_master_can_heat(), panel_mqtt_publish_target);
     panel_control_broker_tick();
+}
+
+#ifndef PANEL_MQTT_EXTERNAL_ONLY
+static int client_connected(const char *client, const char *username, const char *password, int length)
+{
+    (void)username; (void)password; (void)length;
+    char escaped[4 * CLIENT_LOG_LIMIT + 1];
+    size_t size = limited_length(client, CLIENT_LOG_LIMIT);
+    escape(client, size, CLIENT_LOG_LIMIT, escaped);
+    MQTT_LOG("CONNECT client=\"%s\"%s; authentication disabled", escaped,
+             size > CLIENT_LOG_LIMIT ? " [client truncated]" : "");
+    return 0;
+}
+
+static void received_message(char *client, char *topic, char *data, int length, int qos, int retain)
+{
+    panel_mqtt_received(client, topic, data, length, qos, retain, false);
 }
 
 int panel_mqtt_broker_run(void)
@@ -112,6 +115,7 @@ void panel_mqtt_broker_stop(void)
 {
     mosq_broker_stop();
 }
+#endif
 
 static bool publish_command(const char *topic, const char *payload,
                             uint64_t deadline_ms, uint64_t mqtt_generation, bool owned, bool manual_tank)

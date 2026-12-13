@@ -16,9 +16,11 @@
 #include "esp_pthread.h"
 #endif
 
-static atomic_bool stopping, broker_exited;
+static atomic_bool stopping;
 static atomic_uint active_revision;
-static atomic_bool broker_failed;
+#ifndef PANEL_MQTT_EXTERNAL_ONLY
+static atomic_bool broker_exited, broker_failed;
+#endif
 
 static void pause_worker(void)
 {
@@ -56,6 +58,18 @@ static bool publish_external(const char *topic, const char *payload, bool retain
     return current() && panel_mqtt_client_ready() && panel_mqtt_client_publish(topic, payload, retain);
 }
 
+#ifdef PANEL_MQTT_EXTERNAL_ONLY
+/* No broker tick adapter or local publish fallback is linked on Android. */
+bool panel_mqtt_publish(const char *topic, const char *payload)
+{
+    return publish_external(topic, payload, false);
+}
+
+bool panel_mqtt_publish_target(const char *topic, const char *payload)
+{
+    return publish_external(topic, payload, true);
+}
+#else
 static bool publish_internal(const char *topic, const char *payload, bool retain)
 {
     return current() && panel_mqtt_publish_local(topic, payload, retain);
@@ -111,6 +125,8 @@ static void run_internal(void)
      * upstream can retain resources. Normal stops permit later mode changes. */
 }
 
+#endif
+
 static void run_external(const panel_settings_snapshot_t *settings)
 {
     char host[PANEL_SETTINGS_HOST_MAX + 1], topic[PANEL_HEISHAMON_PREFIX_MAX + 64];
@@ -118,7 +134,9 @@ static void run_external(const panel_settings_snapshot_t *settings)
     if (!panel_settings_mqtt_address(settings->mqtt_address, host, sizeof(host), &port) ||
         !panel_heishamon_prefix(topic, sizeof(topic))) return;
     unsigned backoff = 1;
+#ifndef PANEL_MQTT_EXTERNAL_ONLY
     panel_mqtt_set_publisher(publish_external);
+#endif
     while (current()) {
         if (!panel_settings_network_ready()) { pause_worker(); continue; }
         fprintf(stderr, "Connecting to external MQTT broker %s:%d\n", host, port);
@@ -140,7 +158,14 @@ static void run_external(const panel_settings_snapshot_t *settings)
         while (current() && panel_now_ms() < retry_at) pause_worker();
         if (backoff < 30) backoff = backoff < 16 ? backoff * 2 : 30;
     }
+#ifndef PANEL_MQTT_EXTERNAL_ONLY
     panel_mqtt_set_publisher(NULL);
+#endif
+}
+
+void panel_mqtt_service_prepare(void)
+{
+    atomic_store(&stopping, false);
 }
 
 void panel_mqtt_service_run(void)
@@ -154,7 +179,9 @@ void panel_mqtt_service_run(void)
         panel_control_broker_stopped();
         panel_heishamon_transport_lost();
         if (settings.mqtt_external) run_external(&settings);
+#ifndef PANEL_MQTT_EXTERNAL_ONLY
         else run_internal();
+#endif
         invalidate_transport();
         while (current()) pause_worker();
     }
@@ -163,5 +190,7 @@ void panel_mqtt_service_run(void)
 void panel_mqtt_service_stop(void)
 {
     atomic_store(&stopping, true);
+#ifndef PANEL_MQTT_EXTERNAL_ONLY
     panel_mqtt_broker_stop();
+#endif
 }

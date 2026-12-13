@@ -6,6 +6,10 @@ FetchContent_Declare(desktop_mosquitto
     DOWNLOAD_NAME mosquitto-2.0.20_9.zip
     SOURCE_SUBDIR unused-desktop-subdirectory)
 FetchContent_MakeAvailable(desktop_mosquitto)
+if(ANDROID)
+    # The Android client uses the same pinned source archive without the broker.
+    return()
+endif()
 file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/compat")
 file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/compat/config.h" CONTENT
     "#pragma once\n#undef _POSIX_C_SOURCE\n#include \"${desktop_mosquitto_SOURCE_DIR}/mosquitto/config.h\"\n#define VERSION \"v2.0.20~9\"\n#include <ctype.h>\n#if defined(__APPLE__)\n#include <sys/socket.h>\n#ifndef MSG_NOSIGNAL\n#define MSG_NOSIGNAL 0\n#endif\n#endif\n")

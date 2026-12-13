@@ -4,15 +4,16 @@ set -e
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")"
 project_dir="$PWD"
 if [[ $# -gt 1 ]]; then
-    echo "Usage: $0 [desktop|p4|s3]" >&2
+    echo "Usage: $0 [desktop|android|p4|s3]" >&2
     exit 2
 fi
 case "${1:-desktop}" in
     desktop) ;;
+    android) exec bash "$project_dir/targets/android/build.sh" ;;
     p4) chip=esp32p4 ;;
     s3) chip=esp32s3 ;;
-    -h|--help) echo "Usage: $0 [desktop|p4|s3] (default: desktop)"; exit 0 ;;
-    *) echo "Unknown profile: $1. Choose desktop, p4, or s3." >&2; exit 2 ;;
+    -h|--help) echo "Usage: $0 [desktop|android|p4|s3] (default: desktop)"; exit 0 ;;
+    *) echo "Unknown profile: $1. Choose desktop, android, p4, or s3." >&2; exit 2 ;;
 esac
 profile="${1:-desktop}"
 project_path="$project_dir/targets/$profile"

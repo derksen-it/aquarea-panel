@@ -27,7 +27,12 @@ static inline void panel_sleep_ms(uint32_t ms)
 static inline uint64_t panel_now_ms(void)
 {
     struct timespec time;
+#ifdef __ANDROID__
+    /* MQTT deadlines and sensor freshness must include tablet suspend time. */
+    clock_gettime(CLOCK_BOOTTIME, &time);
+#else
     clock_gettime(CLOCK_MONOTONIC, &time);
+#endif
     return (uint64_t)time.tv_sec * 1000 + (uint64_t)time.tv_nsec / 1000000;
 }
 #endif
