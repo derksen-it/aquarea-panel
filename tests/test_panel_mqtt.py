@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Exercise broker startup with simulated Wi-Fi/tasks and the real broker API header.
 
-Run after ESP-IDF reconfigure has downloaded Mosquitto for either board.
+Run after the desktop build or ESP-IDF reconfigure for either board.
 This does not compile firmware or test real sockets, Wi-Fi, or broker internals.
 """
 
@@ -12,14 +12,14 @@ import subprocess
 import tempfile
 
 root = Path(__file__).resolve().parents[1]
-component = next(
-    (root / f"targets/{profile}/managed_components/espressif__mosquitto"
-     for profile in ("s3", "p4")
-     if (root / f"targets/{profile}/managed_components/espressif__mosquitto/port/include/mosq_broker.h").exists()),
-    None,
-)
+components = [
+    root / "build/desktop/_deps/desktop_mosquitto-src",
+    root / "targets/s3/managed_components/espressif__mosquitto",
+    root / "targets/p4/managed_components/espressif__mosquitto",
+]
+component = next((path for path in components if (path / "port/include/mosq_broker.h").is_file()), None)
 if component is None:
-    raise SystemExit("Mosquitto headers not found; run ESP-IDF reconfigure first.")
+    raise SystemExit("Mosquitto headers not found. Run ./build.sh desktop first.")
 
 headers = {
     "esp_err.h": """
