@@ -207,8 +207,8 @@
   desktop and manager-generated locks for IDF. Shared parsing rejects excessive
   nesting before calling cJSON. No firmware compilation was requested: both
   IDF profiles were reconfigured only to update dependency metadata.
-- Preserve the existing esp_sccb_intf 1.0.0 (P4) and esp_lvgl_port 2.9.2 (S3)
-  versions explicitly while resolving the new parser, avoiding unrelated upgrades.
+- Preserve esp_lvgl_port 2.9.2 on S3. The P4 migration to Waveshare BSP 3.0.2
+  removed the camera dependency that previously required esp_sccb_intf.
 - Test persistence, bulk/missing-value reads, stale-data fallback, MQTT/HTTP
   precedence, console requests, disabled state, errors and host-change races with
   `python3 tests/test_settings.py`. `tests/test_heishamon.py` additionally checks
@@ -278,8 +278,11 @@ context in future sessions; later user instructions take precedence.
   without activating ESP-IDF. `./build.sh p4` builds the P4 in `build/p4/`;
   `./build.sh s3` builds the S3 in `build/s3/`. The IDF projects live in
   `targets/p4/` and `targets/s3/`, each with its own sdkconfig, dependency lock,
-  and managed components. The P4 BSP and generated board configuration live under
-  `targets/p4/components/`. The repository root contains only shared files and
+  and managed components. Both profiles use managed Waveshare BSPs. P4 uses
+  `waveshare/esp32_p4_wifi6_touch_lcd_4b` 3.0.2 with ST7703 at 720 × 720
+  and 200 MHz PSRAM. Verify the panel controller before flashing. The former
+  Board Manager setup also detected JD9365DA, which this BSP does not support.
+  The repository root contains only shared files and
   directories. Do not mix these configurations or use `set-target` to switch chips
   within the same build directory.
 - `upload.sh [p4|s3] <ip-address|url>` uses curl to upload only the selected build
@@ -394,8 +397,7 @@ context in future sessions; later user instructions take precedence.
   Do not flash, erase, write eFuses, or replace C6 firmware without an instruction
   to do so.
 - Clearly distinguish compilation results, desktop tests, and physical board tests.
-- Use existing drivers and components. Preserve the origins and licenses of the
-  copied Waveshare BSP; change it only when necessary.
+- Use existing drivers and components. Preserve Waveshare credits and licenses.
 - Do not manually edit generated `targets/*/managed_components/`,
   `targets/p4/components/gen_bmgr_codes/`, `targets/*/dependencies.lock`, or build
   files. Let the tools generate them. Keep generated dependency locks in Git.

@@ -1,10 +1,4 @@
 dependencies:
-  esp32_p4_wifi6_touch_lcd_4b:
-    dependencies: []
-    source:
-      path: components/esp32_p4_wifi6_touch_lcd_4b
-      type: local
-    version: 3.0.1+local
   espressif/button:
     component_hash: 26345e8700d3c6435925f9a8f246d224f9c1b99f937c243fe400844eec514b4a
     dependencies:
@@ -53,134 +47,16 @@ dependencies:
       registry_url: https://components.espressif.com
       type: service
     version: 1.1.6
-  espressif/esp_board_manager:
-    component_hash: af9d7a914a5682933224358f79f1120d55e11f054eda0d015890718d50652252
-    dependencies:
-    - matches:
-      - if: $CONFIG{ESP_BOARD_DEV_BUTTON_SUPPORT} == True
-      name: espressif/button
-      registry_url: https://components.espressif.com
-      require: private
-      version: ^4.1.4
-    - name: espressif/esp_boards
-      registry_url: https://components.espressif.com
-      require: private
-      version: ~0.7.3
-    - matches:
-      - if: $CONFIG{ESP_BOARD_DEV_AUDIO_CODEC_SUPPORT} == True
-      name: espressif/esp_codec_dev
-      registry_url: https://components.espressif.com
-      require: private
-      version: ^2.0.0-beta4
-    - matches:
-      - if: $CONFIG{ESP_BOARD_DEV_GPIO_EXPANDER_SUPPORT} == True
-      name: espressif/esp_io_expander
-      registry_url: https://components.espressif.com
-      require: private
-      version: ^1.2.1
-    - matches:
-      - if: $CONFIG{ESP_BOARD_DEV_DISPLAY_LCD_SUB_RGB_3WIRE_SPI_SUPPORT} == True
-      name: espressif/esp_lcd_panel_io_additions
-      registry_url: https://components.espressif.com
-      require: private
-      version: ^1.0.0
-    - matches:
-      - if: $CONFIG{ESP_BOARD_DEV_LCD_TOUCH_SUPPORT} == True
-      name: espressif/esp_lcd_touch
-      registry_url: https://components.espressif.com
-      require: private
-      version: '*'
-    - matches:
-      - if: $CONFIG{ESP_BOARD_DEV_CAMERA_SUPPORT} == True
-      name: espressif/esp_video
-      registry_url: https://components.espressif.com
-      require: private
-      version: ^2.3.0
-    - matches:
-      - if: $CONFIG{ESP_BOARD_DEV_KNOB_SUPPORT} == True
-      name: espressif/knob
-      registry_url: https://components.espressif.com
-      require: private
-      version: ^1.1.0
-    - matches:
-      - if: $CONFIG{ESP_BOARD_DEV_LED_STRIP_SUPPORT} == True
-      name: espressif/led_strip
-      registry_url: https://components.espressif.com
-      require: private
-      version: '*'
-    - matches:
-      - if: $CONFIG{ESP_BOARD_DEV_LITTLEFS_SUPPORT} == True
-      name: joltwallet/littlefs
-      registry_url: https://components.espressif.com
-      require: private
-      version: ^1.22.1
-    source:
-      registry_url: https://components.espressif.com
-      type: service
-    version: 0.7.6
-  espressif/esp_boards:
-    component_hash: 1c8a80515405a0417e8d3437a00925b9f443da06b9fe8379f6b1c3abd50437f4
-    dependencies: []
-    source:
-      registry_url: https://components.espressif.com
-      type: service
-    version: 0.7.3
-  espressif/esp_cam_sensor:
-    component_hash: 80d07d12ac94b5bd02c0feb81a9d6500f8c2bcae1f2cbb6ad882e20c39a84d35
-    dependencies:
-    - name: espressif/cmake_utilities
-      registry_url: https://components.espressif.com
-      require: private
-      version: 0.*
-    - name: espressif/esp_sccb_intf
-      registry_url: https://components.espressif.com
-      require: private
-      version: '>=0.0.5'
-    - name: idf
-      require: private
-      version: '>=5.3'
-    source:
-      registry_url: https://components.espressif.com
-      type: service
-    targets:
-    - esp32p4
-    - esp32s3
-    - esp32c3
-    - esp32c5
-    - esp32c6
-    - esp32c61
-    - esp32s31
-    version: 2.7.0
   espressif/esp_codec_dev:
-    component_hash: 59036ca9e5dccffef1c54ae28361536c87f0fbacad709d1c2192831b0111a2e5
-    dependencies:
-    - name: espressif/usb_host_uac
-      registry_url: https://components.espressif.com
-      require: private
-      rules:
-      - if: target in [esp32s2, esp32s3, esp32s31, esp32p4, esp32h4]
-      version: ^1.5.0
-    - name: idf
-      require: private
-      version: '>=5.4.4,!=5.5.0,!=5.5.1,!=5.5.2'
-    source:
-      registry_url: https://components.espressif.com/
-      type: service
-    version: 2.0.0-beta5
-  espressif/esp_h264:
-    component_hash: 3d60078419ceac61cd87579664ae6a5a9b9a42d6f2edf4e23d753af8d2a67da9
+    component_hash: df70f10af8d7b922add7b9d07372c9c97ab356e58d72b7a892050227c2d44348
     dependencies:
     - name: idf
       require: private
-      version: '>=4.4'
+      version: '>=4.0'
     source:
       registry_url: https://components.espressif.com
       type: service
-    targets:
-    - esp32s3
-    - esp32s31
-    - esp32p4
-    version: 1.4.1
+    version: 1.5.11
   espressif/esp_hosted:
     component_hash: c88052665d8df3c7185cb5e34327d77674599006bbbbe4bfdb43c44f9a2a73a3
     dependencies:
@@ -204,38 +80,6 @@ dependencies:
     - esp32h21
     - esp32p4
     version: 3.0.10
-  espressif/esp_ipa:
-    component_hash: d6d9f6baac6cbc4f7f8e3a127292238b2b37e008a026e7103fa36e088d6c3d1f
-    dependencies:
-    - name: espressif/cmake_utilities
-      registry_url: https://components.espressif.com
-      require: private
-      version: 0.*
-    - name: idf
-      require: private
-      version: '>=5.4'
-    source:
-      registry_url: https://components.espressif.com
-      type: service
-    targets:
-    - esp32p4
-    version: 2.5.0
-  espressif/esp_lcd_jd9365:
-    component_hash: ca0517ca0aaccac53e1eb572fbfc8262086401875a4823862b8bca475843db1a
-    dependencies:
-    - name: espressif/cmake_utilities
-      registry_url: https://components.espressif.com
-      require: private
-      version: 0.*
-    - name: idf
-      require: private
-      version: '>=5.4'
-    source:
-      registry_url: https://components.espressif.com/
-      type: service
-    targets:
-    - esp32p4
-    version: 2.0.2
   espressif/esp_lcd_touch:
     component_hash: 3f85a7d95af876f1a6ecca8eb90a81614890d0f03a038390804e5a77e2caf862
     dependencies:
@@ -247,7 +91,7 @@ dependencies:
       type: service
     version: 1.2.1
   espressif/esp_lcd_touch_gt911:
-    component_hash: 737bdf29e0823eacf041381e81db2aaf5d378f3b5417df7f415f83319e3e790b
+    component_hash: 9cfaca794ce4a3f822357550ec64482659b3d5d455a806158804dc58903b79ab
     dependencies:
     - name: espressif/esp_lcd_touch
       registry_url: https://components.espressif.com
@@ -257,9 +101,9 @@ dependencies:
       require: private
       version: '>=5.2'
     source:
-      registry_url: https://components.espressif.com/
+      registry_url: https://components.espressif.com
       type: service
-    version: 1.2.1
+    version: 1.2.2
   espressif/esp_lv_decoder:
     component_hash: e516e65106a78e973d031c8125441b8a9bf2deaefd7dfb06db47eb3de20827ec
     dependencies:
@@ -321,7 +165,7 @@ dependencies:
       type: service
     version: 1.0.1
   espressif/esp_lvgl_adapter:
-    component_hash: 74ad06b34ee7aec3f2a4f4fd8ed20852527a780d35d0154488624383d9e72972
+    component_hash: d847dad12740c7537d65043171843d70ec490c492c7df9cf3a6915d85f761c37
     dependencies:
     - name: espressif/button
       registry_url: https://components.espressif.com
@@ -349,15 +193,15 @@ dependencies:
       version: 1.*
     - name: idf
       require: private
-      version: '>=5.5'
+      version: '>=5.5.5'
     - name: lvgl/lvgl
       registry_url: https://components.espressif.com
       require: private
       version: '>=8,<10'
     source:
-      registry_url: https://components.espressif.com/
+      registry_url: https://components.espressif.com
       type: service
-    version: 0.6.3
+    version: 0.8.0~1
   espressif/esp_mmap_assets:
     component_hash: 42310c362596de2a37248c2937b1754bc29cd0356b9839e2a77cf791e6bcdde1
     dependencies:
@@ -391,16 +235,6 @@ dependencies:
     - esp32c61
     - esp32h4
     version: 1.0.2
-  espressif/esp_sccb_intf:
-    component_hash: fcf118cd29a1caaf3b09bacd99975bc035c996b470474dfb950202c16e06d7b5
-    dependencies:
-    - name: idf
-      require: private
-      version: '>=5.3'
-    source:
-      registry_url: https://components.espressif.com/
-      type: service
-    version: 1.0.0
   espressif/esp_serial_slave_link:
     component_hash: ac1776806de0a6e371c84e87898bb983e19ce62aa7f1e2e5c4a3b0234a575d2c
     dependencies:
@@ -411,58 +245,6 @@ dependencies:
       registry_url: https://components.espressif.com
       type: service
     version: 1.1.2
-  espressif/esp_video:
-    component_hash: 9f2b39db33a95caf34fbb4c6aa7b23df9694638293644c06bbe9040eaa711b3e
-    dependencies:
-    - name: espressif/cmake_utilities
-      registry_url: https://components.espressif.com
-      require: private
-      version: 0.*
-    - name: espressif/esp_cam_sensor
-      registry_url: https://components.espressif.com
-      require: private
-      version: 2.7.*
-    - matches:
-      - if: $CONFIG{ESP_VIDEO_USE_CUSTOMIZED_ESP_H264_VERSION} == False
-      name: espressif/esp_h264
-      registry_url: https://components.espressif.com
-      require: private
-      rules:
-      - if: target in [esp32p4]
-      version: 1.4.*
-    - name: espressif/esp_ipa
-      registry_url: https://components.espressif.com
-      require: private
-      rules:
-      - if: target in [esp32p4]
-      version: 2.5.*
-    - name: espressif/esp_sccb_intf
-      registry_url: https://components.espressif.com
-      require: private
-      rules:
-      - if: idf_version >= 6.1
-      version: 1.0.*
-    - name: idf
-      require: private
-      version: '>=5.4'
-    - name: espressif/usb_host_uvc
-      registry_url: https://components.espressif.com
-      require: private
-      rules:
-      - if: target in [esp32p4, esp32s3, esp32s31]
-      version: 2.6.*
-    source:
-      registry_url: https://components.espressif.com
-      type: service
-    targets:
-    - esp32p4
-    - esp32s3
-    - esp32c3
-    - esp32c5
-    - esp32c6
-    - esp32c61
-    - esp32s31
-    version: 2.6.0
   espressif/esp_wifi_remote:
     component_hash: faa185898a843b9d7d0456e4094a3b5f1491a48ddd57ce0e5179e13ac6243f2c
     dependencies:
@@ -572,7 +354,7 @@ dependencies:
       require: private
       version: '>=5.5.3'
     source:
-      registry_url: https://components.espressif.com/
+      registry_url: https://components.espressif.com
       type: service
     targets:
     - esp32s2
@@ -582,58 +364,6 @@ dependencies:
     - esp32h4
     - linux
     version: 1.6.1
-  espressif/usb_host_uac:
-    component_hash: ee6aded5deb8f74427331b7d78560c0f995715ced33d6e411b9b1af7662f05b3
-    dependencies:
-    - name: espressif/cmake_utilities
-      registry_url: https://components.espressif.com
-      require: private
-      version: 0.5.*
-    - name: idf
-      require: private
-      version: '>=5.0'
-    - name: espressif/usb
-      registry_url: https://components.espressif.com
-      require: public
-      rules:
-      - if: idf_version >=6.0
-      - if: target not in ["linux"]
-      version: ^1.0.0
-    source:
-      registry_url: https://components.espressif.com
-      type: service
-    targets:
-    - esp32s2
-    - esp32s3
-    - esp32s31
-    - esp32p4
-    - esp32h4
-    - linux
-    version: 1.5.1
-  espressif/usb_host_uvc:
-    component_hash: 7f24762a1fadbc43c76164c527c2bd1d6c972de22a15cb8b5f14d58e11de5b0e
-    dependencies:
-    - name: idf
-      require: private
-      version: '>=5.0'
-    - name: espressif/usb
-      registry_url: https://components.espressif.com
-      require: public
-      rules:
-      - if: idf_version >=6.0
-      - if: target not in ["linux"]
-      version: ^1.6.1
-    source:
-      registry_url: https://components.espressif.com
-      type: service
-    targets:
-    - esp32s2
-    - esp32s3
-    - esp32p4
-    - esp32h4
-    - esp32s31
-    - linux
-    version: 2.6.1
   espressif/wifi_remote_over_eppp:
     component_hash: 1fd6968af20f0b19e421f6b519b0a8caf81d689afc3783b564c28559e45f66ef
     dependencies:
@@ -669,6 +399,44 @@ dependencies:
       registry_url: https://components.espressif.com/
       type: service
     version: 9.3.0
+  waveshare/esp32_p4_wifi6_touch_lcd_4b:
+    component_hash: f74a2b70a460a84aea3ba05574860865a814062f2ffb3d042f9ddf1da5faaa21
+    dependencies:
+    - name: espressif/esp_codec_dev
+      registry_url: https://components.espressif.com
+      require: public
+      version: ~1.5
+    - name: espressif/esp_lcd_touch_gt911
+      registry_url: https://components.espressif.com
+      require: private
+      version: ^1
+    - name: espressif/esp_lvgl_adapter
+      registry_url: https://components.espressif.com
+      require: public
+      version: '>=0.8.0'
+    - name: idf
+      require: private
+      version: '>=5.5.5'
+    - name: lvgl/lvgl
+      registry_url: https://components.espressif.com
+      require: private
+      version: '>=8,<10'
+    - name: espressif/usb
+      registry_url: https://components.espressif.com
+      require: public
+      rules:
+      - if: idf_version >=6.0
+      version: ^1.0.0
+    - name: waveshare/esp_lcd_st7703
+      registry_url: https://components.espressif.com
+      require: private
+      version: ^2.0.0
+    source:
+      registry_url: https://components.espressif.com/
+      type: service
+    targets:
+    - esp32p4
+    version: 3.0.2
   waveshare/esp_lcd_st7703:
     component_hash: d82de85750df3c6c9bfae4c49fdf8cc443e2387cb19507081968f71c11976378
     dependencies:
@@ -680,39 +448,20 @@ dependencies:
       require: private
       version: '>=5.3'
     source:
-      registry_url: https://components.espressif.com/
+      registry_url: https://components.espressif.com
       type: service
     targets:
     - esp32p4
     version: 2.0.0
-  waveshare/waveshare_boards:
-    component_hash: c60aa25ac9588df33866d1aebaf078703f9b69796995ed5b5f61e8970a14cc7f
-    dependencies:
-    - name: espressif/esp_board_manager
-      registry_url: https://components.espressif.com
-      require: private
-      version: '>=0.7.5'
-    source:
-      registry_url: https://components.espressif.com/
-      type: service
-    version: 0.3.9
 direct_dependencies:
-- esp32_p4_wifi6_touch_lcd_4b
 - espressif/cjson
-- espressif/esp_codec_dev
 - espressif/esp_hosted
-- espressif/esp_lcd_jd9365
-- espressif/esp_lcd_touch_gt911
-- espressif/esp_lvgl_adapter
-- espressif/esp_sccb_intf
 - espressif/esp_wifi_remote
 - espressif/mosquitto
 - espressif/mqtt
-- espressif/usb
 - idf
 - lvgl/lvgl
-- waveshare/esp_lcd_st7703
-- waveshare/waveshare_boards
-manifest_hash: c75b670b809bca0c33d66830858e6b680cc4fdf05d8d6fc5545b1c72235bb0ac
+- waveshare/esp32_p4_wifi6_touch_lcd_4b
+manifest_hash: b6007a3ed2a4b05c4e573c9fade45d33e8cea03beef86a417bb74c37cd1319fa
 target: esp32p4
 version: 3.0.0

@@ -18,7 +18,9 @@ HeishaMon readings update the interface. Tap CV to open its live readings and he
 Purchases through these links may earn the project maintainer a commission.
 
 Use the profile that matches your board. The firmware files are not interchangeable.
-The P4 preset is for chip revision **3.0 or newer**; check your board before flashing.
+The P4 preset requires chip revision **3.0 or newer** and the **ST7703**
+display controller. Check both before flashing. The P4 profile does not
+support the JD9365DA display variant.
 
 ## 1. Prepare your computer
 
@@ -123,16 +125,8 @@ profile=p4
 For the S3, use `profile=s3` instead. Keep using the same terminal for the
 following steps.
 
-**P4 only:** install the board helper and generate the board settings once:
-
-```bash
-python -m pip install "esp-bmgr-assist==0.8.4"
-idf.py -C targets/p4 -B "$PWD/build/p4" bmgr -b esp32_p4_wifi6_touch_lcd_4b
-```
-
-The first run downloads the required components. The **S3 skips this step**.
-Run the P4 board generator before entering your Wi-Fi settings; running it again
-can reset your local configuration.
+ESP-IDF downloads the Waveshare board support package automatically for
+either profile. If you skip Wi-Fi setup, go straight to step 5.
 
 ## 4. Set up Wi-Fi (optional)
 
@@ -687,11 +681,6 @@ the firmware version before trying again.
 Run `source /path/to/esp-idf/export.sh`, using your own installation path.
 Check `idf.py --version`; it should report v6.1.1.
 
-**The `bmgr` command is missing**
-
-Activate ESP-IDF and run `python -m pip install "esp-bmgr-assist==0.8.4"` again.
-Then retry the P4 board generation command from the project folder.
-
 **Linux reports “permission denied” for the USB port**
 
 Your account needs access to the serial port. On Ubuntu, Debian, and Rocky Linux,
@@ -709,16 +698,17 @@ if your distribution uses a different group or the port does not appear.
 
 Yes. Install ESP-IDF's tools separately on each computer. Share the source files,
 configuration defaults, and `dependencies.lock` files, but keep `build/`,
-`managed_components/`, generated `components/gen_bmgr_codes/`, and local
-`sdkconfig` files separate. Set up Wi-Fi on each computer as needed.
+`managed_components/`, and local `sdkconfig` files separate. Set up Wi-Fi
+on each computer as needed.
 
 ## License and credits
 
 This project is based on Waveshare's
 [P4 LVGL example](https://github.com/waveshareteam/ESP32-P4-WIFI6-Touch-LCD-4B/tree/642bb78010b6a5782d3ee88fefcb08206391db9e/examples/esp-idf/lvgl-v9)
 and [S3 LVGL example](https://github.com/waveshareteam/ESP32-S3-Touch-LCD-4B/tree/main/examples/esp-idf/02_lvgl_demo_v9).
-The copied P4 board support comes from the same P4 repository's
-`examples/factory/components/esp32_p4_wifi6_touch_lcd_4b/` directory.
+The firmware uses Waveshare's official board support packages for
+[P4 3.0.2](https://components.espressif.com/components/waveshare/esp32_p4_wifi6_touch_lcd_4b/versions/3.0.2)
+and [S3 2.0.0](https://components.espressif.com/components/waveshare/esp32_s3_touch_lcd_4b/versions/2.0.0).
 
 See [LICENSE](LICENSE) for the Apache-2.0 license. Third-party components retain
 their own licenses. Project documentation and application text are in English.

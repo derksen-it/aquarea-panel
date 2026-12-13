@@ -12,10 +12,9 @@ set(SDKCONFIG_DEFAULTS "${CMAKE_CURRENT_LIST_DIR}/sdkconfig.defaults.hardware")
 if(EXISTS "${CMAKE_CURRENT_LIST_DIR}/sdkconfig.defaults")
     list(APPEND SDKCONFIG_DEFAULTS "${CMAKE_CURRENT_LIST_DIR}/sdkconfig.defaults")
 endif()
-if(EXISTS "${CMAKE_CURRENT_LIST_DIR}/components/gen_bmgr_codes/board_manager.defaults")
-    list(APPEND SDKCONFIG_DEFAULTS "${CMAKE_CURRENT_LIST_DIR}/components/gen_bmgr_codes/board_manager.defaults")
-endif()
 
+# Older checkouts may still contain locally generated Board Manager sources.
+set(EXCLUDE_COMPONENTS gen_bmgr_codes)
 include($ENV{IDF_PATH}/tools/cmake/project.cmake)
 
 add_compile_options(-Wno-format)
