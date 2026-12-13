@@ -14,6 +14,9 @@ static struct { bool configured, enabled, pending, synced; } prevention;
 static int shared_target_tenths;
 static bool shared_target_received;
 static int powerful_threshold = PANEL_POWERFUL_THRESHOLD_DEFAULT;
+static bool curve_auto, curve_dirty, curve_sync_pending;
+static panel_curve_table_t offsets = PANEL_CURVE_ZERO;
+static uint64_t curve_reset;
 static bool powerful_start_enabled = true, powerful_stop_enabled = true;
 static int powerful_stop = PANEL_POWERFUL_STOP_DEFAULT;
 static struct { panel_tank_goal_t value; bool publish, dirty, published_this_session; } tank_goal;
@@ -165,6 +168,53 @@ void panel_room_set_powerful_enabled(bool start, bool stop)
     pthread_mutex_unlock(&mutex);
 }
 
+void panel_curve_wait_for_sync(bool waiting)
+{
+    pthread_mutex_lock(&mutex);
+    curve_sync_pending = waiting;
+    pthread_mutex_unlock(&mutex);
+}
+
+void panel_curve_snapshot(panel_curve_table_t *table)
+{
+    pthread_mutex_lock(&mutex);
+    *table = offsets;
+    pthread_mutex_unlock(&mutex);
+}
+
+void panel_curve_restore(const panel_curve_table_t *table)
+{
+    pthread_mutex_lock(&mutex);
+    offsets = *table;
+    curve_dirty = false;
+    pthread_mutex_unlock(&mutex);
+}
+
+bool panel_curve_take_update(panel_curve_table_t *table)
+{
+    pthread_mutex_lock(&mutex);
+    bool changed = curve_dirty;
+    if (changed) *table = offsets;
+    curve_dirty = false;
+    pthread_mutex_unlock(&mutex);
+    return changed;
+}
+
+void panel_curve_learn(int target, int offset)
+{
+    pthread_mutex_lock(&mutex);
+    if (panel_curve_update(&offsets, target, offset)) curve_dirty = true;
+    pthread_mutex_unlock(&mutex);
+}
+
+void panel_room_set_curve_auto(bool enabled)
+{
+    pthread_mutex_lock(&mutex);
+    if (enabled != curve_auto) ++curve_reset;
+    curve_auto = enabled;
+    pthread_mutex_unlock(&mutex);
+}
+
 void panel_room_set_powerful_stop(int tenths)
 {
     pthread_mutex_lock(&mutex);
@@ -265,6 +315,8 @@ static bool external_receive_locked(panel_room_snapshot_t *source, const char *t
         if (target && (source->temperature.known != valid ||
             (valid && source->temperature.value != value)))
             target_changed(reading, source->temperature.known && !replay);
+        if (!target && (!valid || !source->temperature.known || value > source->temperature.value))
+            ++curve_reset;
         source->temperature = reading;
         if (target && valid) shared_target_tenths = (int)lroundf(value * 10);
         if (!target && powerful_edit &&
@@ -416,6 +468,11 @@ void panel_room_control_input(panel_room_control_input_t *input)
     input->configuration_revision = room_control_revision;
     input->powerful_edit = powerful_edit;
     input->powerful_stop_tenths = powerful_stop;
+    input->curve_auto = curve_auto;
+    input->curve_sync_pending = curve_sync_pending;
+    input->curve_reset = curve_reset;
+    input->learned_offset = input->target.known ?
+        panel_curve_lookup(&offsets, (int)lroundf(input->target.value * 10)) : 0;
     input->powerful_stop_enabled = powerful_stop_enabled;
     pthread_mutex_unlock(&mutex);
 }
@@ -597,6 +654,10 @@ static bool receive_locked(const char *name, const void *payload, size_t length,
         float value = 0;
         bool known = text_valid && number(text, definitions[field].minimum,
             definitions[field].maximum, definitions[field].integer, &value);
+        /* Keep resets even when a short transition falls between broker ticks. */
+        if ((field == PANEL_HM_ZONE_REQUEST && (!known || !reading->known || reading->value != value)) ||
+            ((field == PANEL_HM_VALVE || field == PANEL_HM_DEFROST) && (!known || value == 1)))
+            ++curve_reset;
         if ((field == PANEL_HM_MODE || field == PANEL_HM_VALVE) && known && reading->known && reading->value != value) {
             model.power_epoch_ms = now_ms;
             model.power_epoch_known = true;

@@ -267,7 +267,7 @@ a two-second heartbeat. Losing broker connectivity disables CV switching.
 
 ### Shared settings
 
-Each panel keeps its own MQTT broker mode and address. The other ten
+Each panel keeps its own MQTT broker mode and address. The other twelve
 settings are shared under `aquarea_panel/<prefix>/` on that broker.
 
 | Topic suffix | Value |
@@ -278,6 +278,8 @@ settings are shared under `aquarea_panel/<prefix>/` on that broker.
 | `room_target` | Panel room target in °C, e.g. `20.5` |
 | `powerful_start_on` | Automatic Powerful start, 1 for On or 0 for Off |
 | `powerful_stop_on` | Automatic Powerful stop, 1 for On or 0 for Off |
+| `curve_auto` | Automatic curve shift, 1 for On or 0 for Off |
+| `curve_offsets` | Saved curve offsets, encoded as ten ordered thresholds |
 | `powerful_delta` | Powerful start threshold in °C, e.g. `1.0` |
 | `powerful_stop` | Powerful stop threshold in °C, e.g. `0.5` |
 | `tank_target` | Tank goal in whole °C |
@@ -385,7 +387,7 @@ Select **None** under **Room temperature sensor** to stop automatic requests.
 The last Panasonic setting can remain in effect if the panel stops sending
 requests. Check the target on the controller when switching control methods.
 
-Use the **On/Off** buttons on the left of the two Powerful rows in Settings
+Use the **On/Off** switches on the left of the two Powerful rows in Settings
 to enable automatic start and stop independently. Both default to **On**.
 Switching a rule off keeps its threshold and leaves manual controls available.
 Re-enabling automatic start waits for the next target change. Re-enabling
@@ -459,15 +461,16 @@ writes. An unconfirmed target is not repeatedly sent with unchanged inputs.
 Disabling the setting returns the pump target to the UI goal when DHW is enabled.
 This also waits for defrost to end and any reported fault to clear.
 
-Tap **CV** or **TANK** for its control screen. Both home widgets and their expanded controls have a physical power icon at
-the top right inside the card containing the temperature arc, including the
-expanded CV/Tank views. On every secondary screen, **Back** stays at the far top
-right of the screen. Active power icons use
-the CV/tank accent color; Off uses a muted icon. CV switching requires the master; Tank switching also
+Tap **CV** or **TANK** for its control screen. The round power buttons on
+the home screen light up orange for CV and blue for TANK when enabled.
+The corresponding switches on the control screens are green when on and
+gray when off. Both show the confirmed pump state. A dimmed control is
+unavailable. **Back** stays at the upper right of each
+secondary screen. CV switching requires the master. Tank switching also
 works on followers. Switching Tank Off preserves heating/cooling. When both
 functions are Off, the pump is powered off; enabling one selects its operating
 mode before powering on. Each step waits for fresh MQTT confirmation. These
-manual buttons are separate from automatic tank regulation. Heat pump details
+manual switches are separate from automatic tank regulation. Heat pump details
 shows **Pump tank target** and **Tank reheat delta** separately from the UI goal.
 
 UI tank goals are saved locally and exchanged as retained integer state on
@@ -485,7 +488,35 @@ Pump controls use Panasonic names: **Comfort**, **Efficiency**, **Powerful**
 heating. Cooling/Auto modes are left to the pump controller. **Curve shift** is
 available from -5 to +5 K with confirmed water control and weather compensation.
 Unavailable or unknown settings have disabled controls.
-Curve-shift +/- stays available during pending requests, within the -5 to +5 K
+
+Turn on **CV → Curve shift → Auto** to let the master select the saved offset
+for each room target. Auto defaults to Off and is shared across panels. All
+offsets start at 0 K. A higher target always has an equal or higher saved
+offset. The panel adjusts neighbouring entries as needed to keep this order.
+
+- After 60 minutes of active space heating below target with no rise in room
+  temperature, the offset increases by 1 K. A stopped compressor pauses the timer.
+- Any room temperature rise, offset or target change, reaching target, CV
+  shutdown, tank heating or defrost resets the timer.
+- The offset drops by 1 K once the pump confirms an automatic CV shutdown
+  caused by the room warming above target. Manually switching CV off or
+  lowering the target does not trigger a drop.
+
+Offsets stay between −5 and +5 K. CV still turns on below target, turns off
+above it and keeps its state at equality. Manual shutdown pauses automatic
+control until you switch CV back on.
+
+Daytime adjustments are temporary. Only adjustments requested and confirmed
+at night update the saved table. Sunset alone saves nothing. The panel uses
+network time and calculates sunrise and sunset locally for Amsterdam. Desktop
+uses the system clock. Without valid time the panel skips saving new offsets.
+
+**Heat pump details** shows saved offsets from 16 to 22 °C in 0.5 °C steps.
+MQTT targets such as 20.3 °C have their own offset even when they fall
+between the displayed rows. Offsets always use whole K.
+
+Turn Auto off to use **−1 K** and **+1 K** again. The last offset is kept.
+Manual adjustment stays available during pending requests, within the -5 to +5 K
 bounds. Rapid clicks accumulate from the last chosen value. The first change is
 sent immediately; further edits are combined and the final value is sent after
 400 ms without another click. A newer final curve request replaces an older

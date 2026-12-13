@@ -32,6 +32,31 @@
   the master supplies a missing value after a two-second wait. Persist changes
   on the settings worker and apply them using the existing tank control guards.
 
+## Automatic curve shift
+
+- Share curve_auto (default Off) and curve_offsets through retained MQTT
+  and local preferences. Wait for the two-second replay window. Only the
+  master controls TOP27 under confirmed weather-compensated water control.
+  Preserve normal CV regulation and manual pause. Disable manual curve edits
+  in Auto. Revalidate commands at dispatch and require fresh MQTT feedback.
+- panel_curve.h represents 5.0–35.0 °C targets in tenths using ten ordered
+  first-target thresholds for −4 through +5 K. Encode as one CSV of ten
+  three-digit numbers, with 351 for an unreachable level. Start at 0 K for
+  every target. Show saved values for 16–22 °C every half degree in details.
+- Restore the saved offset when Auto starts or the target changes. Raise by
+  1 K after 60 active CV minutes below target without a room temperature rise.
+  Compressor stops pause timing. Reset on any rise, target or offset change,
+  reaching target, CV off, tank heating or defrost. Lower once by 1 K after
+  confirmed automatic shutdown due to crossing above the same target.
+- Save only learning steps requested and confirmed with the sun down in
+  Amsterdam. Use SNTP on ESP and system time on desktop. Skip learning if
+  time is unknown. Never persist daytime changes just because the sun sets.
+  Cover timing with test_tank_control.py, ordering and solar calculations
+  with test_heishamon.py and synchronization with test_mqtt_service.py.
+- Keep round power buttons on the CV and TANK home cards. Use the shared
+  LVGL slide switch elsewhere. All power controls show
+  confirmed state. Keep multi-option duration and level selectors as buttons.
+
 ## Automatic Powerful control
 
 - Sync powerful_start_on and powerful_stop_on independently as retained
@@ -1165,7 +1190,7 @@ Confirmed in two full-data publications:
 - Goals use retained `aquarea_panel/<prefix>/tank_target`; native and ESP already
   subscribe to that namespace. Incoming goals do not echo; the settings worker
   persists them even with HTTP disabled. Only valid integer goals are accepted.
-- Both CV and Tank open fixed control screens with physical power icons inside
+- Both CV and Tank open fixed control screens with power switches inside
   the upper right of their reading/arc cards. Back stays at the upper right of
   the screen. Remove all `/ Auto` UI suffixes.
   Tank retains +/- under its arc; both sizes use the same layout.
@@ -1213,13 +1238,13 @@ Confirmed in two full-data publications:
   live model.
 
 
-## Consistent power icons and navigation — December 12, 2026
+## Consistent power switches and navigation — December 12, 2026
 
-- Both home cards have compact power icons at their upper right. Their expanded
-  CV/Tank screens use the same icon inside the upper right of the reading/arc card. Icons reflect confirmed actual
-  function state through accent color/checked state; pending sends do not fake it.
+- Both home cards have compact power switches at their upper right. Their expanded
+  CV/Tank screens use the same switch inside the upper right of the reading/arc card. Switches reflect confirmed actual
+  function state through knob position and color. Wait for pump feedback before moving the knob.
 - All secondary screens share one subtle Back button at the far upper right,
-  including Settings, MQTT and diagnostic details. Power icons stay inside their
+  including Settings, MQTT and diagnostic details. Power switches stay inside their
   reading cards; they are not part of the Back/navigation row. Remove the old bottom navigation buttons and left-side Back.
 - Both home navigation icons turn orange for the master and white for followers.
   Keep role and owner-ID labels off the control and MQTT screens.

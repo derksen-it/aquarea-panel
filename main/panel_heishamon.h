@@ -3,6 +3,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+#include "panel_curve.h"
 
 #define PANEL_HEISHAMON_DEFAULT_PREFIX "panasonic_heat_pump"
 #define PANEL_HEISHAMON_DEFAULT_STALE_MS 360000
@@ -144,6 +145,12 @@ void panel_prevention_published(bool enabled);
 #define PANEL_POWERFUL_THRESHOLD_DEFAULT 10
 #define PANEL_POWERFUL_STOP_DEFAULT 5
 void panel_room_set_powerful_enabled(bool start, bool stop);
+void panel_room_set_curve_auto(bool enabled);
+void panel_curve_wait_for_sync(bool waiting);
+void panel_curve_snapshot(panel_curve_table_t *table);
+void panel_curve_restore(const panel_curve_table_t *table);
+bool panel_curve_take_update(panel_curve_table_t *table);
+void panel_curve_learn(int target, int offset);
 void panel_room_set_powerful_stop(int tenths);
 void panel_room_set_powerful_threshold(int tenths);
 /* One explicit local edit for publication; incoming values never enqueue writes. */
@@ -156,7 +163,9 @@ typedef struct {
     /* Nonzero only for a qualifying target edit, never a room reading alone. */
     uint64_t powerful_edit;
     int powerful_stop_tenths;
-    bool powerful_stop_enabled;
+    bool powerful_stop_enabled, curve_auto, curve_sync_pending;
+    int learned_offset;
+    uint64_t curve_reset;
 } panel_room_control_input_t;
 /* Atomic, compact view of the same selected room and effective UI target. */
 void panel_room_control_input(panel_room_control_input_t *input);

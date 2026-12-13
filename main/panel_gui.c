@@ -19,6 +19,8 @@ static int32_t screen_size;
 static bool compact;
 static lv_obj_t *settings_overlay, *details_overlay, *details_status;
 static lv_obj_t *detail_values[18];
+#define OFFSET_ROWS 13
+static lv_obj_t *offset_names[OFFSET_ROWS], *offset_values[OFFSET_ROWS];
 static void refresh(lv_timer_t *timer);
 static const char *zone_sensor_name(const panel_hm_snapshot_t *state);
 static lv_timer_t *refresh_timer;
@@ -34,8 +36,8 @@ static void open_tank(lv_event_t *event);
 static lv_obj_t *metric_values[3], *connection_label[2], *connection_dot[2], *fault_label;
 static lv_obj_t *compressor_label, *power_label;
 static lv_obj_t *settings_host, *settings_message, *settings_keyboard, *settings_sensor, *settings_target;
-static lv_obj_t *tank_control_buttons[2];
-static lv_obj_t *powerful_toggle[2];
+static lv_obj_t *tank_control_switch;
+static lv_obj_t *powerful_toggle[2], *curve_auto_switch, *curve_auto_label;
 static lv_obj_t *powerful_threshold_value, *powerful_stop_value;
 static char displayed_host[PANEL_SETTINGS_HOST_MAX + 1];
 static bool tank_control_save_failed;
@@ -256,7 +258,40 @@ static void function_power_click(lv_event_t *event)
     }
 }
 
-static lv_obj_t *function_power_button(lv_obj_t *parent, bool tank)
+static void show_switch(lv_obj_t *control, bool on)
+{
+    /* Open the screen at the current position. Animate subsequent changes. */
+    bool animate = lv_obj_get_style_anim_duration(control, 0) != 0;
+    if (lv_obj_has_state(control, LV_STATE_CHECKED) != on) {
+        if (on) lv_obj_add_state(control, LV_STATE_CHECKED);
+        else lv_obj_remove_state(control, LV_STATE_CHECKED);
+        if (animate) lv_obj_send_event(control, LV_EVENT_VALUE_CHANGED, NULL);
+    }
+    if (!animate) lv_obj_set_style_anim_duration(control, 160, 0);
+}
+
+static lv_obj_t *slide_switch(lv_obj_t *parent, int x, int y, lv_event_cb_t click, bool option)
+{
+    lv_obj_t *control = lv_switch_create(parent);
+    lv_obj_remove_style_all(control);
+    /* Only show saved preferences or confirmed pump feedback. */
+    lv_obj_remove_flag(control, LV_OBJ_FLAG_CHECKABLE);
+    lv_obj_set_pos(control, px(x), px(y));
+    lv_obj_set_size(control, px(76), px(44));
+    lv_obj_set_ext_click_area(control, px(7));
+    lv_obj_set_style_radius(control, LV_RADIUS_CIRCLE, LV_PART_INDICATOR);
+    lv_obj_set_style_bg_opa(control, LV_OPA_COVER, LV_PART_INDICATOR);
+    lv_obj_set_style_bg_color(control, lv_color_hex(0x46565F), LV_PART_INDICATOR);
+    lv_obj_set_style_bg_color(control, lv_color_hex(0x34C759), LV_PART_INDICATOR | LV_STATE_CHECKED);
+    lv_obj_set_style_bg_opa(control, LV_OPA_COVER, LV_PART_KNOB);
+    lv_obj_set_style_bg_color(control, lv_color_white(), LV_PART_KNOB);
+    lv_obj_set_style_radius(control, LV_RADIUS_CIRCLE, LV_PART_KNOB);
+    lv_obj_set_style_pad_all(control, -px(4), LV_PART_KNOB);
+    lv_obj_add_event_cb(control, click, LV_EVENT_CLICKED, (void *)(uintptr_t)option);
+    return control;
+}
+
+static lv_obj_t *home_power_button(lv_obj_t *parent, bool tank)
 {
     const int size = 44;
     lv_obj_t *button = box(parent, 254, 22, size, size, CARD, size / 2);
@@ -269,6 +304,11 @@ static lv_obj_t *function_power_button(lv_obj_t *parent, bool tank)
         compact ? &lv_font_montserrat_20 : &lv_font_montserrat_26, MUTED));
     if (lv_group_get_default()) lv_group_add_obj(lv_group_get_default(), button);
     return button;
+}
+
+static lv_obj_t *function_power_button(lv_obj_t *parent, bool tank)
+{
+    return slide_switch(parent, 222, 18, function_power_click, tank);
 }
 
 static lv_obj_t *back_button(lv_obj_t *parent, lv_event_cb_t callback)
@@ -287,7 +327,7 @@ static lv_obj_t *back_button(lv_obj_t *parent, lv_event_cb_t callback)
 
 static void tank_control_click(lv_event_t *event)
 {
-    bool enabled = (bool)(uintptr_t)lv_event_get_user_data(event);
+    bool enabled = !lv_obj_has_state(lv_event_get_target(event), LV_STATE_CHECKED);
     tank_control_save_failed = !panel_settings_save_independent_tank_control(enabled);
     refresh(NULL);
 }
@@ -297,7 +337,7 @@ static void tank_close(lv_event_t *event)
     (void)event;
     if (tank_overlay) lv_obj_delete(tank_overlay);
     tank_overlay = tank_power_button = tank_cycle = tank_pump_target = tank_threshold = tank_command_message = NULL;
-    memset(tank_control_buttons, 0, sizeof(tank_control_buttons));
+    tank_control_switch = NULL;
     tank_control_save_failed = false;
     memset(&expanded_tank, 0, sizeof(expanded_tank));
     memset(expanded_tank_buttons, 0, sizeof(expanded_tank_buttons));
@@ -340,21 +380,24 @@ static void open_tank(lv_event_t *event)
     lv_obj_t *control = box(tank_overlay, 24, 424, 672, 184, CARD, 24);
     label(control, "Tank control", 24, 22, body_font(), WATER);
     lv_obj_t *setting = label(control, "Prevent unnecessary tank heating", 24, 68, small_font(), MUTED);
-    lv_obj_set_width(setting, px(380));
+    lv_obj_set_width(setting, px(520));
     lv_label_set_long_mode(setting, LV_LABEL_LONG_WRAP);
-    for (int i = 0; i < 2; ++i) {
-        lv_obj_t *button = box(control, 420 + i * 120, 56, 108, 52, BORDER, 12);
-        tank_control_buttons[i] = button;
-        lv_obj_add_flag(button, LV_OBJ_FLAG_CLICKABLE);
-        lv_obj_add_event_cb(button, tank_control_click, LV_EVENT_CLICKED, (void *)(uintptr_t)i);
-        lv_obj_center(label(button, i ? "On" : "Off", 0, 0, small_font(), TEXT));
-        if (lv_group_get_default()) lv_group_add_obj(lv_group_get_default(), button);
-    }
+    tank_control_switch = slide_switch(control, 572, 56, tank_control_click, false);
     tank_cycle = label(control, "", 24, 132, small_font(), TEXT);
     lv_obj_set_width(tank_cycle, px(624));
     tank_command_message = label(tank_overlay, "", 32, 634, small_font(), MUTED);
     lv_obj_set_width(tank_command_message, px(656));
     lv_label_set_long_mode(tank_command_message, LV_LABEL_LONG_WRAP);
+    refresh(NULL);
+}
+
+static void toggle_curve_auto(lv_event_t *event)
+{
+    bool enabled = !lv_obj_has_state(lv_event_get_target(event), LV_STATE_CHECKED);
+    if (!panel_settings_save_curve_auto(enabled)) {
+        lv_label_set_text(cv_command_message, "Cannot save Auto setting");
+        return;
+    }
     refresh(NULL);
 }
 
@@ -422,6 +465,8 @@ static void open_cv(lv_event_t *event)
     lv_obj_t *curve = box(cv_overlay, 24, 568, 672, 86, CARD, 24);
     cv_request_caption = label(curve, "Curve shift", 20, 14, small_font(), MUTED);
     cv_control_values[4] = label(curve, "--", 20, 40, body_font(), HEAT);
+    curve_auto_label = label(curve, "Auto", 222, 31, body_font(), TEXT);
+    curve_auto_switch = slide_switch(curve, 284, 21, toggle_curve_auto, false);
     cv_control_button(curve, "-1 K", 384, 18, 120, 50, PANEL_CV_SHIFT, -1);
     cv_control_button(curve, "+1 K", 520, 18, 132, 50, PANEL_CV_SHIFT, 1);
 
@@ -721,16 +766,6 @@ static void display_powerful_threshold(lv_obj_t *value, int tenths)
     set_text(value, text);
 }
 
-static void display_powerful_toggle(bool stop, bool enabled)
-{
-    lv_obj_t *text = powerful_toggle[stop];
-    const char *name = enabled ? "On" : "Off";
-    if (!strcmp(lv_label_get_text(text), name)) return;
-    lv_label_set_text(text, name);
-    lv_obj_set_style_text_color(text, lv_color_hex(enabled ? BG : TEXT), 0);
-    lv_obj_set_style_bg_color(lv_obj_get_parent(text), lv_color_hex(enabled ? WATER : BORDER), 0);
-}
-
 static void toggle_powerful(lv_event_t *event)
 {
     hide_keyboard(NULL);
@@ -742,7 +777,7 @@ static void toggle_powerful(lv_event_t *event)
         show_settings_error("Cannot save Powerful setting");
         return;
     }
-    display_powerful_toggle(stop, enabled);
+    show_switch(powerful_toggle[stop], enabled);
 }
 
 static void adjust_powerful_threshold(lv_event_t *event)
@@ -847,13 +882,8 @@ static void open_settings(lv_event_t *event)
     lv_obj_add_event_cb(settings_target, selection_changed, LV_EVENT_VALUE_CHANGED, NULL);
     for (int row = 0; row < 2; ++row) {
         lv_obj_t *line = box(settings_overlay, 32, 490 + row * 78, 656, 66, BG, 0);
-        lv_obj_t *toggle = box(line, 0, 0, 78, 64, BORDER, 14);
-        lv_obj_add_flag(toggle, LV_OBJ_FLAG_CLICKABLE);
-        lv_obj_add_event_cb(toggle, toggle_powerful, LV_EVENT_CLICKED, (void *)(intptr_t)row);
-        if (lv_group_get_default()) lv_group_add_obj(lv_group_get_default(), toggle);
-        powerful_toggle[row] = label(toggle, "", 0, 0, body_font(), TEXT);
-        lv_obj_center(powerful_toggle[row]);
-        display_powerful_toggle(row, row ? settings_view.powerful_stop_enabled : settings_view.powerful_start_enabled);
+        powerful_toggle[row] = slide_switch(line, 0, 10, toggle_powerful, row);
+        show_switch(powerful_toggle[row], row ? settings_view.powerful_stop_enabled : settings_view.powerful_start_enabled);
         label(line, row ? "Powerful off" : "Powerful (90 min)", 96, 0, body_font(), WATER);
         label(line, row ? "Degrees below target" : "Target exceeds room by",
               96, 34, small_font(), MUTED);
@@ -934,6 +964,17 @@ static void open_details(lv_event_t *event)
         lv_obj_set_style_text_align(detail_values[i], LV_TEXT_ALIGN_RIGHT, 0);
         box(content, 22, y + 40, 610, 1, BORDER, 0);
     }
+    label(content, "Learned curve offsets", 22, 1168, body_font(), WATER);
+    for (int i = 0; i < OFFSET_ROWS; ++i) {
+        int col = i / 7, x = 22 + col * 320, y = 1220 + (i % 7) * 55;
+        char text[24];
+        snprintf(text, sizeof(text), "%d.%d °C", 16 + i / 2, i % 2 * 5);
+        offset_names[i] = label(content, text, x, y, body_font(), MUTED);
+        offset_values[i] = label(content, "", x + 172, y, body_font(), TEXT);
+        lv_obj_set_width(offset_values[i], px(116));
+        lv_obj_set_style_text_align(offset_values[i], LV_TEXT_ALIGN_RIGHT, 0);
+        box(content, x, y + 40, 288, 1, BORDER, 0);
+    }
     refresh(NULL);
 }
 
@@ -974,7 +1015,7 @@ static void thermostat(lv_obj_t *parent, int x, int y, bool tank, thermostat_vie
     lv_obj_set_style_border_width(card, 1, 0);
     lv_obj_set_style_border_color(card, lv_color_hex(BORDER), 0);
     equipment_icon(card, tank, accent);
-    home_power_buttons[tank ? 1 : 0] = function_power_button(card, tank);
+    home_power_buttons[tank ? 1 : 0] = home_power_button(card, tank);
     label(card, tank ? "TANK" : "CV", 82, 22,
           compact ? &lv_font_montserrat_20 : &lv_font_montserrat_26, TEXT);
     view->subtitle = label(card, tank ? "Hot water" : "Space heating", 82, 55, small_font(), MUTED);
@@ -1058,6 +1099,19 @@ static void refresh_details(const panel_hm_snapshot_t *state)
     set_text(detail_values[16], text);
     format_reading(text, sizeof(text), state->fields[PANEL_HM_TANK_DELTA], " K", 0);
     set_text(detail_values[17], text);
+    panel_curve_table_t table;
+    panel_curve_snapshot(&table);
+    panel_room_control_input_t room;
+    panel_room_control_input(&room);
+    int target = room.target.known ? (int)lroundf(room.target.value * 10) : 0;
+    for (int i = 0; i < OFFSET_ROWS; ++i) {
+        int row = 160 + i * 5;
+        int offset = panel_curve_lookup(&table, row);
+        snprintf(text, sizeof(text), offset > 0 ? "+%d K" : "%d K", offset);
+        set_text(offset_values[i], text);
+        lv_obj_set_style_text_color(offset_names[i], lv_color_hex(row == target ? HEAT : MUTED), 0);
+        lv_obj_set_style_text_color(offset_values[i], lv_color_hex(row == target ? HEAT : TEXT), 0);
+    }
 }
 
 static const char *operating_status(const panel_hm_snapshot_t *state, bool tank, bool known)
@@ -1101,8 +1155,8 @@ static void refresh(lv_timer_t *timer)
     if (settings_host && powerful_threshold_value && !settings_closing) {
         panel_settings_snapshot_t settings;
         panel_settings_snapshot(&settings);
-        display_powerful_toggle(false, settings.powerful_start_enabled);
-        display_powerful_toggle(true, settings.powerful_stop_enabled);
+        show_switch(powerful_toggle[0], settings.powerful_start_enabled);
+        show_switch(powerful_toggle[1], settings.powerful_stop_enabled);
         display_powerful_threshold(powerful_threshold_value, settings.powerful_threshold_tenths);
         display_powerful_threshold(powerful_stop_value, settings.powerful_stop_tenths);
         if (strcmp(displayed_host, settings.host) && !strcmp(lv_textarea_get_text(settings_host), displayed_host)) {
@@ -1175,13 +1229,7 @@ static void refresh(lv_timer_t *timer)
             !field[PANEL_HM_COMPRESSOR].known || !field[PANEL_HM_VALVE].known ? "Waiting for pump status" :
             !command.tank_heating ? "Waiting for the reheat threshold" :
             reached ? "Waiting for tank heating to stop" : "Heating to the UI target");
-        for (int i = 0; i < 2; ++i) {
-            bool selected = command.tank_control == (bool)i;
-            lv_obj_set_style_bg_color(tank_control_buttons[i], lv_color_hex(selected ? 0x203D47 : BORDER), 0);
-            lv_obj_set_style_text_color(lv_obj_get_child(tank_control_buttons[i], 0), lv_color_hex(selected ? WATER : TEXT), 0);
-            if (selected) lv_obj_add_state(tank_control_buttons[i], LV_STATE_CHECKED);
-            else lv_obj_remove_state(tank_control_buttons[i], LV_STATE_CHECKED);
-        }
+        show_switch(tank_control_switch, command.tank_control);
         set_text(tank_command_message, tank_control_save_failed ? "Cannot save setting; check storage and try again" : command.message);
     }
     lv_obj_t *power_buttons[] = {home_power_buttons[0], home_power_buttons[1], cv_power_button, tank_power_button};
@@ -1191,12 +1239,16 @@ static void refresh(lv_timer_t *timer)
         bool supported = tank || (field[PANEL_HM_MODE].value == 0 || field[PANEL_HM_MODE].value == 3 || field[PANEL_HM_MODE].value == 4);
         bool enabled = command.available && command.functions_known && state.mqtt_status == PANEL_HM_LIVE &&
             !command.cv_busy && supported && (tank || master.master);
-        uint32_t accent = tank ? WATER : HEAT;
-        lv_obj_set_style_bg_color(power_buttons[i], lv_color_hex(on ? tank ? 0x203D47 : 0x3C332E : CARD), 0);
-        lv_obj_set_style_border_color(power_buttons[i], lv_color_hex(on ? accent : BORDER), 0);
-        lv_obj_set_style_text_color(lv_obj_get_child(power_buttons[i], 0), lv_color_hex(on ? accent : MUTED), 0);
-        if (on) lv_obj_add_state(power_buttons[i], LV_STATE_CHECKED);
-        else lv_obj_remove_state(power_buttons[i], LV_STATE_CHECKED);
+        if (i < 2) {
+            uint32_t accent = tank ? WATER : HEAT;
+            lv_obj_set_style_bg_color(power_buttons[i], lv_color_hex(on ? tank ? 0x203D47 : 0x3C332E : CARD), 0);
+            lv_obj_set_style_border_color(power_buttons[i], lv_color_hex(on ? accent : BORDER), 0);
+            lv_obj_set_style_text_color(lv_obj_get_child(power_buttons[i], 0), lv_color_hex(on ? accent : MUTED), 0);
+            if (on) lv_obj_add_state(power_buttons[i], LV_STATE_CHECKED);
+            else lv_obj_remove_state(power_buttons[i], LV_STATE_CHECKED);
+        } else {
+            show_switch(power_buttons[i], on);
+        }
         if (enabled) lv_obj_remove_state(power_buttons[i], LV_STATE_DISABLED);
         else lv_obj_add_state(power_buttons[i], LV_STATE_DISABLED);
         lv_obj_set_style_opa(power_buttons[i], enabled ? LV_OPA_COVER : LV_OPA_40, 0);
@@ -1214,6 +1266,19 @@ static void refresh(lv_timer_t *timer)
         lv_obj_set_style_arc_opa(expanded_cv.arc, lv_obj_get_style_arc_opa(thermostats[0].arc, LV_PART_INDICATOR), LV_PART_INDICATOR);
         set_text(cv_heating_caption, "Space heating");
         bool thermostat = panel_internal_thermostat(&state);
+        bool curve_available = state.curve_correction.known && field[PANEL_HM_ZONE_SENSOR].known &&
+            field[PANEL_HM_ZONE_SENSOR].value == 0;
+        if (thermostat) {
+            lv_obj_add_flag(curve_auto_switch, LV_OBJ_FLAG_HIDDEN);
+            lv_obj_add_flag(curve_auto_label, LV_OBJ_FLAG_HIDDEN);
+        } else {
+            lv_obj_remove_flag(curve_auto_switch, LV_OBJ_FLAG_HIDDEN);
+            lv_obj_remove_flag(curve_auto_label, LV_OBJ_FLAG_HIDDEN);
+        }
+        show_switch(curve_auto_switch, room.curve_auto);
+        if (curve_available || room.curve_auto) lv_obj_remove_state(curve_auto_switch, LV_STATE_DISABLED);
+        else lv_obj_add_state(curve_auto_switch, LV_STATE_DISABLED);
+        lv_obj_set_style_opa(curve_auto_switch, curve_available || room.curve_auto ? LV_OPA_COVER : LV_OPA_40, 0);
         set_text(cv_request_caption, thermostat ? "Panasonic room target" : "Curve shift");
         if (*command.message) set_text(cv_command_message, command.message);
         const panel_hm_field_t control_fields[] = {PANEL_HM_MODE, PANEL_HM_HEATING_CONTROL,
@@ -1247,8 +1312,7 @@ static void refresh(lv_timer_t *timer)
             }
             bool enabled = command.available && (!command.busy || action == PANEL_CV_SHIFT) &&
                 state.mqtt_status == PANEL_HM_LIVE && field[parameter].known;
-            if (action == PANEL_CV_SHIFT) enabled &= state.curve_correction.known &&
-                field[PANEL_HM_ZONE_SENSOR].known && field[PANEL_HM_ZONE_SENSOR].value == 0 &&
+            if (action == PANEL_CV_SHIFT) enabled &= curve_available && !room.curve_auto &&
                 command.curve_target + cv_buttons[i].value >= -5 &&
                 command.curve_target + cv_buttons[i].value <= 5;
             if (enabled) lv_obj_remove_state(cv_buttons[i].button, LV_STATE_DISABLED);
@@ -1308,7 +1372,7 @@ static void screen_deleted(lv_event_t *event)
     memset(&expanded_cv, 0, sizeof(expanded_cv));
     settings_overlay = NULL;
     tank_overlay = tank_power_button = cv_power_button = tank_cycle = tank_pump_target = tank_threshold = tank_command_message = NULL;
-    memset(tank_control_buttons, 0, sizeof(tank_control_buttons));
+    tank_control_switch = NULL;
     tank_control_save_failed = false;
     memset(&expanded_tank, 0, sizeof(expanded_tank));
     memset(home_power_buttons, 0, sizeof(home_power_buttons));
@@ -1329,7 +1393,7 @@ void panel_gui_start(void)
     memset(&expanded_cv, 0, sizeof(expanded_cv));
     settings_overlay = NULL;
     tank_overlay = tank_power_button = cv_power_button = tank_cycle = tank_pump_target = tank_threshold = tank_command_message = NULL;
-    memset(tank_control_buttons, 0, sizeof(tank_control_buttons));
+    tank_control_switch = NULL;
     tank_control_save_failed = false;
     memset(&expanded_tank, 0, sizeof(expanded_tank));
     memset(home_power_buttons, 0, sizeof(home_power_buttons));

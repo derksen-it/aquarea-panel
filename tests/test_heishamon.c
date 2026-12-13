@@ -1,4 +1,6 @@
+#define _POSIX_C_SOURCE 200809L
 #include "panel_heishamon.h"
+#include "panel_sun.h"
 #include <assert.h>
 #include <math.h>
 #include <pthread.h>
@@ -530,8 +532,38 @@ static void test_shared_prevention(void)
     assert(panel_prevention_get(&enabled, &publish, true) && enabled && publish);
 }
 
+static void test_learned_offsets(void)
+{
+    panel_curve_table_t table = PANEL_CURVE_ZERO;
+    int expected[301] = {0};
+    for (int i = 0; i < 301; ++i) assert(panel_curve_lookup(&table, 50+i) == 0);
+    for (int step = 0; step < 3072; ++step) {
+        int at = (step * 47) % 301, value = (step * 3) % 11 - 5;
+        bool changed = expected[at] != value;
+        assert(panel_curve_update(&table, at + 50, value) == changed);
+        for (int j = 0; j < 301; ++j) {
+            if ((j >= at && expected[j] < value) || (j <= at && expected[j] > value))
+                expected[j] = value;
+            assert(panel_curve_lookup(&table, j + 50) == expected[j]);
+        }
+        char text[PANEL_CURVE_SIZE];
+        panel_curve_encode(&table, text);
+        panel_curve_table_t restored;
+        assert(panel_curve_decode(text, &restored) && !memcmp(&table, &restored, sizeof(table)));
+    }
+    assert(!panel_curve_update(&table, 49, 0) && !panel_curve_update(&table, 351, 0));
+    assert(!panel_curve_update(&table, 190, -6) && !panel_curve_update(&table, 190, 6));
+    assert(!panel_sun_down(0));
+    time_t winter = 1735689600, summer = winter + 171 * 86400;
+    assert(panel_sun_down(winter + 7*3600) && !panel_sun_down(winter + 8*3600));
+    assert(!panel_sun_down(winter + 15*3600) && panel_sun_down(winter + 16*3600));
+    assert(panel_sun_down(summer + 3*3600) && !panel_sun_down(summer + 4*3600));
+    assert(!panel_sun_down(summer + 20*3600) && panel_sun_down(summer + 21*3600));
+}
+
 int main(void)
 {
+    test_learned_offsets();
     test_shared_prevention();
     test_validation(); test_freshness(); test_cop(); test_counters_and_sensors(); test_real_power_profile();
     test_http_recovery(); test_http_missing_availability_race(); test_http_power_cycle_race(); test_independent_connections(); test_concurrent(); test_room_sensors(); test_target_topics(); test_room_control_input(); test_target_publication();

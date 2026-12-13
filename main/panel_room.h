@@ -33,6 +33,42 @@ static inline int panel_room_setpoint(const panel_hm_snapshot_t *view, const pan
     return panel_room_setpoint_valid(target) ? target : 0;
 }
 
+static inline bool panel_curve_ready(const panel_hm_snapshot_t *view,
+                                     const panel_room_control_input_t *room)
+{
+    const panel_hm_reading_t *f = view->fields;
+    return room->curve_auto && !room->curve_sync_pending && room->target.known && room->temperature.known &&
+        view->mqtt_status == PANEL_HM_LIVE && view->curve_correction.known &&
+        f[PANEL_HM_ZONE_SENSOR].known && f[PANEL_HM_ZONE_SENSOR].value == 0 &&
+        f[PANEL_HM_MODE].known && (f[PANEL_HM_MODE].value == 0 ||
+            f[PANEL_HM_MODE].value == 3 || f[PANEL_HM_MODE].value == 4) &&
+        f[PANEL_HM_POWER_STATE].known && f[PANEL_HM_DEFROST].known && !f[PANEL_HM_DEFROST].value &&
+        (!view->error_known || !strcmp(view->error, "No error"));
+}
+
+static inline bool panel_curve_heating(const panel_hm_snapshot_t *view)
+{
+    const panel_hm_reading_t *f = view->fields;
+    return f[PANEL_HM_POWER_STATE].value == 1 && f[PANEL_HM_MODE].value != 3 &&
+        f[PANEL_HM_VALVE].known && f[PANEL_HM_VALVE].value == 0 &&
+        f[PANEL_HM_COMPRESSOR].known && f[PANEL_HM_COMPRESSOR].value > 0;
+}
+
+/* Revalidate the correction on the master connection. The scheduler alone
+ * decides when a learning step is due. */
+static inline bool panel_curve_allowed(const panel_hm_snapshot_t *view,
+                                       const panel_room_control_input_t *room, int value)
+{
+    if (!panel_curve_ready(view, room) || value < -5 || value > 5) return false;
+    int current = (int)view->curve_correction.value;
+    if (value == current) return false;
+    if (value == room->learned_offset) return true;
+    if (value == current + 1)
+        return room->temperature.value < room->target.value && panel_curve_heating(view);
+    return value == current - 1 && room->temperature.value > room->target.value &&
+        (view->fields[PANEL_HM_MODE].value == 3 || view->fields[PANEL_HM_POWER_STATE].value == 0);
+}
+
 /* Use the exact panel target, independently of the rounded Panasonic setpoint. */
 static inline bool panel_powerful_at_stop(const panel_room_control_input_t *room)
 {

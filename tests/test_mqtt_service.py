@@ -47,6 +47,8 @@ int main(void) {
         int value;
         if (!strncmp(line, "host ", 5)) ok = panel_settings_save_host(line + 5);
         if (!strncmp(line, "sensor ", 7)) ok = panel_settings_save_room_sensor(line + 7);
+        if (sscanf(line, "learn %d", &value) == 1) panel_curve_learn(200, value);
+        if (sscanf(line, "curve_auto %d", &value) == 1) ok = panel_settings_save_curve_auto(value != 0);
         if (sscanf(line, "start_on %d", &value) == 1) ok = panel_settings_save_powerful_enabled(false, value != 0);
         if (sscanf(line, "stop_on %d", &value) == 1) ok = panel_settings_save_powerful_enabled(true, value != 0);
         if (sscanf(line, "cutoff %d", &value) == 1) ok = panel_settings_save_powerful_stop(value);
@@ -311,7 +313,8 @@ class ServiceTests(unittest.TestCase):
         first = self.start_service()
         self.until(lambda: self.command(first)["master"] and self.command(first)["prevent"])
         expected = {"room_sensor": sensor, "target_topic": target, "heishamon": "None", "room_target": "19.5",
-                    "powerful_start_on": "1", "powerful_stop_on": "1",
+                    "curve_offsets": "050,050,050,050,050,351,351,351,351,351",
+                    "curve_auto": "0", "powerful_start_on": "1", "powerful_stop_on": "1",
                     "powerful_stop": "0.5", "powerful_delta": "1.5", "tank_target": "58", "prevent_tank_heating": "1"}
         def retained(topic, value):
             _, messages = self.connect(port, topic)
@@ -324,6 +327,7 @@ class ServiceTests(unittest.TestCase):
             retained(root + key, value)
         retained(target, "21.7")
         self.assertIn("room_target=195", self.path.with_suffix(".conf.target").read_text())
+        first_path = self.path
         self.path = self.path.with_name("second.conf")
         mqtt_path = self.path.with_suffix(".conf.mqtt")
         mqtt_path.write_text(config)
@@ -336,6 +340,7 @@ class ServiceTests(unittest.TestCase):
         edits = (("host 127.0.0.1:1", "heishamon", "127.0.0.1:1", "", "heishamon=127.0.0.1:1"),
                  ("sensor sensors/hall/temperature", "room_sensor", "sensors/hall/temperature", ".room",
                   "room_sensor=sensors/hall/temperature"),
+                 ("curve_auto 1", "curve_auto", "1", ".curve", "curve_auto=1"),
                  ("start_on 0", "powerful_start_on", "0", ".pstart", "pwr_start_on=0"),
                  ("stop_on 0", "powerful_stop_on", "0", ".pstop", "pwr_stop_on=0"),
                  ("cutoff 4", "powerful_stop", "0.4", ".stop", "powerful_stop=4"),
@@ -349,6 +354,12 @@ class ServiceTests(unittest.TestCase):
             path = Path(str(self.path) + suffix)
             self.until(lambda: path.exists() and stored in path.read_text())
             retained(root + key, payload)
+        self.assertTrue(self.command(second, "learn 2")["ok"])
+        encoded = "050,050,050,050,050,200,200,351,351,351"
+        for config_path in (first_path, self.path):
+            offsets = Path(str(config_path) + ".offset")
+            self.until(lambda: offsets.exists() and encoded in offsets.read_text())
+        retained(root + "curve_offsets", encoded)
         retained(target, "22.5")
         self.assertEqual(self.command(second)["target"], 22.5)
         self.assertEqual(mqtt_path.read_text(), config)
@@ -665,6 +676,29 @@ class ServiceTests(unittest.TestCase):
         command = 'TX COMMAND topic="service_test/commands/SetOperationMode"'
         self.assertEqual(self.service_logs[first.pid].read_text().count(command), 1)
         self.assertEqual(self.service_logs[second.pid].read_text().count(command), 1)
+
+    def test_curve_waits_for_retained_offsets(self):
+        port = self.start_broker()
+        observer, commands = self.connect(port)
+        for topic, value in (("Z1_Sensor_Settings", "0"), ("Operating_Mode_State", "4"),
+                             ("Heatpump_State", "1"), ("Defrosting_State", "0"),
+                             ("Heating_Mode", "0"), ("Z1_Heat_Request_Temp", "-2")):
+            self.feedback(observer, "main/" + topic, value)
+        root = "aquarea_panel/service_test/"
+        sensor = "sensors/service_room/temperature"
+        for topic, value in ((sensor, "20"), (root + "room_sensor", sensor),
+                             (root + "room_target", "20.0"), (root + "curve_auto", "1")):
+            observer.publish(topic, value, qos=1, retain=True).wait_for_publish(3)
+        self.path.with_suffix(".conf.mqtt").write_text(f"aquarea-settings-v1\nmqtt=external 127.0.0.1:{port}\n")
+        service = self.start_service()
+        self.until(lambda: self.command(service)["target_known"])
+        offsets = "050,050,050,050,050,200,200,351,351,351"
+        observer.publish(root + "curve_offsets", offsets, qos=1, retain=True).wait_for_publish(3)
+        message = commands.get(timeout=5)
+        self.assertEqual((message.topic, message.payload), ("service_test/commands/SetZ1HeatRequestTemperature", b"2"))
+        self.feedback(observer, "main/Z1_Heat_Request_Temp", "2")
+        self.until(lambda: not self.command(service)["busy"])
+        self.assertTrue(commands.empty())
 
     def test_powerful_only_for_live_target_changes(self):
         external = self.start_broker()

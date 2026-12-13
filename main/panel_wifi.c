@@ -6,6 +6,7 @@
 #include "esp_event.h"
 #include "esp_log.h"
 #include "esp_netif.h"
+#include "esp_netif_sntp.h"
 #include "esp_timer.h"
 #include "esp_wifi.h"
 #include "freertos/FreeRTOS.h"
@@ -18,7 +19,18 @@ static const char *TAG = "panel_wifi";
 static const EventBits_t RECONNECT = BIT0;
 static EventGroupHandle_t events;
 static atomic_int state = PANEL_WIFI_DISABLED;
-static atomic_bool started;
+static atomic_bool started, clock_ready;
+
+static void synchronized_time(struct timeval *now)
+{
+    (void)now;
+    atomic_store(&clock_ready, true);
+}
+
+bool panel_time_synchronized(void)
+{
+    return atomic_load(&clock_ready);
+}
 
 panel_wifi_state_t panel_wifi_state(void)
 {
@@ -40,6 +52,13 @@ static void wifi_event(void *arg, esp_event_base_t base, int32_t id, void *data)
         xEventGroupSetBits(events, RECONNECT);
         ESP_LOGW(TAG, "Wi-Fi disconnected; reconnecting with bounded backoff");
     } else if (base == IP_EVENT && id == IP_EVENT_STA_GOT_IP) {
+        static bool sntp_started;
+        if (!sntp_started) {
+            esp_sntp_config_t config = ESP_NETIF_SNTP_DEFAULT_CONFIG("pool.ntp.org");
+            config.sync_cb = synchronized_time;
+            sntp_started = esp_netif_sntp_init(&config) == ESP_OK;
+            if (!sntp_started) ESP_LOGW(TAG, "Cannot start network time, curve learning disabled");
+        }
         ip_event_got_ip_t *event = data;
         atomic_store(&state, PANEL_WIFI_CONNECTED);
         ESP_LOGI(TAG, "IP address: " IPSTR, IP2STR(&event->ip_info.ip));

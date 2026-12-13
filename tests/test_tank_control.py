@@ -54,7 +54,8 @@ static void expect(int index, const char *name, int value) {
 }
 static void confirm(void) {
     assert(sends > confirmed); const char *command = sent[confirmed].command;
-    const char *field = !strcmp(command, "SetDHWTemp") ? "DHW_Target_Temp" :
+    const char *field = !strcmp(command, "SetZ1HeatRequestTemperature") ? "Z1_Heat_Request_Temp" :
+        !strcmp(command, "SetDHWTemp") ? "DHW_Target_Temp" :
         !strcmp(command, "SetHeatpump") ? "Heatpump_State" : !strcmp(command,"SetQuietMode") ? "Quiet_Mode_Level" : "Operating_Mode_State";
     char value[8]; snprintf(value,sizeof(value),"%d",sent[confirmed++].value);
     ++now_ms; feedback(field,value); tick();
@@ -90,13 +91,92 @@ static void function_case(const char *name) {
     assert(model.fields[PANEL_HM_MODE].value == mode && model.fields[PANEL_HM_POWER_STATE].value == power);
     for(int i=0;i<sends;++i) assert(strcmp(sent[i].command,"SetDHWTemp"));
 }
+static void room_reading(const char *text) {
+    assert(panel_heishamon_receive("sensors/room/temperature", text, strlen(text), now_ms));
+}
+static time_t clock_utc = 1735689600; // 2025-01-01 00:00 UTC
+time_t test_utc(time_t *out) { if (out) *out = clock_utc; return clock_utc; }
+static int saved(int target) {
+    panel_curve_table_t table; panel_curve_snapshot(&table);
+    return panel_curve_lookup(&table, target);
+}
+static void curve_case(const char *name) {
+    const uint64_t hour = 3600000;
+    const char *shift = "SetZ1HeatRequestTemperature";
+    feedback("Operating_Mode_State", "4");
+    feedback("Heating_Mode", "0");
+    feedback("Z1_Heat_Request_Temp", "0");
+    feedback("Compressor_Freq", "39");
+    panel_target_restore_local(200, true);
+    assert(panel_room_select("sensors/room/temperature"));
+    room_reading("19.5");
+    panel_room_set_curve_auto(true);
+    tick();
+    assert(!panel_control_adjust_curve(1));
+    if (!strcmp(name, "curve_heat_only") || !strcmp(name, "curve_off")) {
+        bool heat = !strcmp(name, "curve_heat_only");
+        if (heat) feedback("Operating_Mode_State", "0");
+        room_reading("20.1"); tick(); expect(0,heat ? "SetHeatpump" : "SetOperationMode",heat ? 0 : 3);
+        assert(sends==1 && saved(200)==0);
+        drain_function(); tick(); expect(1,shift,-1);
+        assert(saved(200)==0); confirm(); assert(saved(200)==-1 && saved(195)==-1 && saved(205)==0);
+        now_ms+=hour; tick(); assert(sends==2);
+        room_reading("19.9"); tick(); expect(2,heat ? "SetHeatpump" : "SetOperationMode",heat ? 1 : 4);
+        drain_function(); return;
+    }
+    if (!strcmp(name, "curve_lower_target")) {
+        panel_target_local(190); tick(); expect(0,"SetOperationMode",3); drain_function();
+        tick(); assert(sends==1 && saved(190)==0); return;
+    }
+    if (!strcmp(name, "curve_manual")) {
+        assert(panel_control_set_function(false,false)); tick(); drain_function();
+        now_ms+=hour; tick(); assert(sends==1 && saved(200)==0); return;
+    }
+    if (!strcmp(name, "curve_restore")) {
+        panel_curve_learn(205, 3); panel_target_local(205); tick(); expect(0,shift,3); confirm();
+        panel_target_local(200); tick(); expect(1,shift,0); confirm(); return;
+    }
+    now_ms+=hour-1; tick(); assert(!sends);
+    if (!strcmp(name, "curve_guards")) {
+        feedback("Defrosting_State","1"); ++now_ms; tick(); assert(!sends);
+        feedback("Defrosting_State","0"); tick(); now_ms+=hour-1; tick(); assert(!sends);
+        feedback("ThreeWay_Valve_State","1"); tick(); feedback("ThreeWay_Valve_State","0"); tick();
+        now_ms+=hour-1; tick(); assert(!sends);
+        feedback("Z1_Heat_Request_Temp","1"); tick(); now_ms+=hour-1; tick(); assert(!sends);
+        feedback("Z1_Heat_Request_Temp","5"); now_ms+=hour; tick(); assert(!sends);
+        panel_master_test_allowed=false; now_ms+=hour; tick(); assert(!sends);
+        feedback("Heating_Mode","1"); panel_master_test_allowed=true; tick(); assert(!sends);
+        feedback("Heating_Mode","0"); panel_room_set_curve_auto(false); tick();
+        assert(panel_control_adjust_curve(-1)); return;
+    }
+    if (!strcmp(name,"curve_rise")) {
+        room_reading("19.6"); room_reading("19.4"); tick();
+        now_ms+=hour-1; tick(); assert(!sends);
+        room_reading("19.3"); tick();
+    }
+    if (!strcmp(name,"curve_pause")) {
+        feedback("Compressor_Freq","0"); tick(); now_ms+=hour; tick(); assert(!sends);
+        feedback("Compressor_Freq","39"); tick(); assert(!sends);
+    }
+    bool day = !strcmp(name,"curve_day");
+    if (day) clock_utc+=43200;
+    ++now_ms; tick(); expect(0,shift,1);
+    assert(state().curve_pending && state().curve_target==1 && saved(200)==0);
+    feedback("Z1_Heat_Request_Temp","0"); tick(); assert(state().busy);
+    if (day) clock_utc+=43200; // Sunset cannot turn a daytime edit into learning.
+    confirm(); assert(!state().busy && saved(200)==(day ? 0 : 1));
+    tick(); now_ms+=hour-1; tick(); assert(sends==1);
+    ++now_ms; tick(); expect(1,shift,2); confirm();
+    assert(saved(200)==2 && saved(205)==2 && saved(199)==0);
+}
 int main(int argc, char **argv) {
     assert(argc==2); const char *scenario=argv[1];
-    assert(panel_heishamon_configure("pump",360000)); panel_tank_goal_restore(55,true);
+    assert(panel_heishamon_configure("pump", !strncmp(scenario,"curve_",6) ? 36000000 : 360000)); panel_tank_goal_restore(55,true);
     feedback("Z1_Sensor_Settings","0");
     feedback("Operating_Mode_State","3"); feedback("DHW_Temp","54"); feedback("DHW_Target_Temp","55");
     feedback("DHW_Heat_Delta","-8"); feedback("Heatpump_State","1"); feedback("Defrosting_State","0");
     feedback("ThreeWay_Valve_State","0"); feedback("Compressor_Freq","0"); tick(); assert(sends==0);
+    if (!strncmp(scenario,"curve_",6)) { curve_case(scenario); return 0; }
     if (!strncmp(scenario,"func_",5)) { function_case(scenario); return 0; }
     if (!strcmp(scenario,"manual_tank_off_no_restart")) {
         assert(panel_control_set_function(true,false)); tick(); drain_function();
@@ -265,7 +345,8 @@ int main(int argc, char **argv) {
     abort();
 }
 '''
-SCENARIOS = ("manual_tank_off_no_restart", "resume_after_disconnect", "resume_after_handover",
+SCENARIOS = ("curve_heat_only", "curve_auto", "curve_guards", "curve_rise", "curve_pause", "curve_day",
+             "curve_off", "curve_lower_target", "curve_manual", "curve_restore", "manual_tank_off_no_restart", "resume_after_disconnect", "resume_after_handover",
              "startup_still_heating", "stop_at_goal", "switch_to_cv", "dip_before_stop",
              "unknown_activity", "defrost_at_goal", "stale_activity",
              "guard_goal", "guard_restore", "offline_goal",
@@ -280,7 +361,7 @@ with tempfile.TemporaryDirectory(prefix="aquarea-tank-control-") as temporary:
     source.write_text(HARNESS)
     binary = directory / "probe"
     subprocess.run([*shlex.split(os.environ.get("HOST_CC", "cc")), "-std=c11", "-D_POSIX_C_SOURCE=200809L",
-                    "-Dclock_gettime=aquarea_test_clock", "-Wall", "-Wextra", "-Werror", "-pthread",
+                    "-Dclock_gettime=aquarea_test_clock", "-Dtime=test_utc", "-Wall", "-Wextra", "-Werror", "-pthread",
                     "-fsanitize=address,undefined", "-I", str(ROOT / "main"), str(source),
                     *(str(ROOT / "main" / name) for name in ("panel_control.c", "panel_heishamon.c")),
                     str(ROOT / "tests/panel_master_stub.c"), "-lm", "-o", str(binary)], check=True)

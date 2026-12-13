@@ -37,3 +37,9 @@ bool panel_settings_powerful_start_on_save(const char *value);
 
 bool panel_settings_powerful_stop_on_load(char *value, size_t capacity);
 bool panel_settings_powerful_stop_on_save(const char *value);
+
+bool panel_settings_curve_auto_load(char *value, size_t capacity);
+bool panel_settings_curve_auto_save(const char *value);
+
+bool panel_settings_curve_offsets_load(char *value, size_t capacity);
+bool panel_settings_curve_offsets_save(const char *value);

@@ -1,4 +1,9 @@
+#define _POSIX_C_SOURCE 200809L
 #include "panel_control.h"
+#include "panel_sun.h"
+#ifdef ESP_PLATFORM
+#include "panel_wifi.h"
+#endif
 #include "panel_tank.h"
 #include "panel_room.h"
 #include "panel_mqtt_broker.h"
@@ -16,6 +21,9 @@ static struct {
     panel_cv_action_t action;
     int value, source_mode;
     bool owned, function_command, tank_function;
+    bool learn_curve;
+    int curve_target;
+    uint64_t curve_configuration;
     panel_hm_field_t field;
     const char *command;
     uint64_t revision, deadline, mqtt_generation, master_generation, goal_revision;
@@ -42,6 +50,21 @@ static struct {
     uint64_t mqtt_generation, edited_ms;
 } curve_edit;
 static bool tank_failed;
+#define CURVE_INTERVAL_MS (60ULL * 60 * 1000)
+static struct {
+    uint64_t configuration, master_generation, mqtt_generation, reset;
+    uint64_t elapsed, last;
+    bool active, running, restore, lower, was_at_or_below;
+    int target, stored;
+} auto_curve;
+
+static bool night_time(void)
+{
+#ifdef ESP_PLATFORM
+    if (!panel_time_synchronized()) return false;
+#endif
+    return panel_sun_down(time(NULL));
+}
 
 /* Last evaluated demand only: feedback and repeated same-side readings must
  * never resend an automatic command, including after a confirmation timeout. */
@@ -213,6 +236,7 @@ static bool queue_request(panel_cv_action_t action, int value, const panel_hm_sn
     request.master_generation = master.generation;
     request.source_mode = (int)view->fields[PANEL_HM_MODE].value;
     request.phase = CV_QUEUED;
+    request.learn_curve = false;
     request.action = action;
     request.value = value;
     request.owned = owned;
@@ -237,7 +261,7 @@ static bool start_function(bool tank, bool enabled, const panel_hm_snapshot_t *v
     if (!tank && mode != 0 && mode != 3 && mode != 4) return false;
     if (request.phase != CV_IDLE) {
         if (!request.owned || (request.action != PANEL_CV_TANK_TARGET &&
-            request.action != PANEL_CV_ROOM_TARGET && request.action != PANEL_CV_POWERFUL)) return false;
+            request.action != PANEL_CV_ROOM_TARGET && request.action != PANEL_CV_SHIFT && request.action != PANEL_CV_POWERFUL)) return false;
         panel_master_cancel_cv();
         if (request.action == PANEL_CV_TANK_TARGET) tank_control.attempted = false;
         else if (request.action == PANEL_CV_ROOM_TARGET) room_decision.evaluated = false;
@@ -336,7 +360,9 @@ static bool curve_active(const panel_hm_snapshot_t *view)
 
 static bool edit_curve(int value, const panel_hm_snapshot_t *view)
 {
-    if (!request.available || value < -5 || value > 5 || !view->curve_correction.known ||
+    panel_room_control_input_t room;
+    panel_room_control_input(&room);
+    if (room.curve_auto || !request.available || value < -5 || value > 5 || !view->curve_correction.known ||
         !cv_supported(PANEL_CV_SHIFT, PANEL_HM_ZONE_REQUEST, view)) return false;
     bool immediate = !function_change.active && request.phase == CV_IDLE && !curve_edit.pending;
     curve_edit.known = true;
@@ -401,8 +427,9 @@ void panel_control_snapshot(panel_cv_command_snapshot_t *snapshot)
         (view.fields[PANEL_HM_MODE].value == 0 || view.fields[PANEL_HM_MODE].value == 4);
     snapshot->tank_on = panel_tank_on(&view);
     snapshot->tank_target = goal.known ? goal.value : PANEL_TANK_TARGET_DEFAULT;
-    snapshot->curve_pending = curve_active(&view);
-    snapshot->curve_target = snapshot->curve_pending ? curve_edit.desired : (int)view.curve_correction.value;
+    bool automatic_shift = request.phase != CV_IDLE && request.owned && request.action == PANEL_CV_SHIFT;
+    snapshot->curve_pending = automatic_shift || curve_active(&view);
+    snapshot->curve_target = automatic_shift ? request.value : snapshot->curve_pending ? curve_edit.desired : (int)view.curve_correction.value;
     pthread_mutex_unlock(&mutex);
 }
 
@@ -453,6 +480,7 @@ void panel_control_broker_stopped(void)
     panel_presence_reset();
     pthread_mutex_lock(&mutex);
     request.available = false;
+    memset(&auto_curve, 0, sizeof(auto_curve));
     discard_powerful_edit();
     room_power_off_owned = false;
     memset(&curve_edit, 0, sizeof(curve_edit));
@@ -466,6 +494,12 @@ void panel_control_broker_stopped(void)
 
 static void prepare_curve_request(const panel_hm_snapshot_t *view)
 {
+    panel_room_control_input_t room;
+    panel_room_control_input(&room);
+    if (room.curve_auto) {
+        curve_edit.pending = false;
+        return;
+    }
     if (!curve_edit.pending || function_change.active) return;
     if (curve_edit.mqtt_generation != view->mqtt_generation || !view->curve_correction.known ||
         !cv_supported(PANEL_CV_SHIFT, PANEL_HM_ZONE_REQUEST, view)) {
@@ -479,6 +513,104 @@ static void prepare_curve_request(const panel_hm_snapshot_t *view)
     request.phase = CV_IDLE;
     if (queue_request(PANEL_CV_SHIFT, curve_edit.desired, view, true, false))
         curve_edit.pending = false;
+}
+
+static void reset_curve_timer(void)
+{
+    auto_curve.elapsed = 0;
+    auto_curve.running = false;
+}
+
+/* Called only on fresh feedback for a command initiated by the controller.
+ * Lowering the setpoint can also cause CV Off and must not teach a correction. */
+static void curve_shutdown_confirmed(void)
+{
+    if (!function_change.automatic || function_change.demand != 3 ||
+        !auto_curve.active || !auto_curve.was_at_or_below ||
+        auto_curve.configuration != function_change.room_configuration) return;
+    auto_curve.lower = true;
+    auto_curve.was_at_or_below = false;
+}
+
+static void prepare_auto_curve(const panel_hm_snapshot_t *view)
+{
+    panel_room_control_input_t room;
+    panel_room_control_input(&room);
+    panel_master_snapshot_t owner;
+    panel_master_snapshot(&owner);
+    if (!room.curve_auto || room.curve_sync_pending || !owner.master || !room.target.known ||
+        !view->fields[PANEL_HM_ZONE_SENSOR].known || view->fields[PANEL_HM_ZONE_SENSOR].value != 0 ||
+        !view->curve_correction.known || view->mqtt_status != PANEL_HM_LIVE) {
+        memset(&auto_curve, 0, sizeof(auto_curve));
+        return;
+    }
+    uint64_t now = panel_now_ms();
+    int target = (int)lroundf(room.target.value * 10);
+    if (!auto_curve.active || auto_curve.target != target ||
+        auto_curve.master_generation != owner.generation || auto_curve.mqtt_generation != view->mqtt_generation) {
+        memset(&auto_curve, 0, sizeof(auto_curve));
+        auto_curve.active = auto_curve.restore = true;
+        auto_curve.master_generation = owner.generation;
+        auto_curve.mqtt_generation = view->mqtt_generation;
+        auto_curve.target = target;
+    }
+    if (room.configuration_revision != auto_curve.configuration) {
+        auto_curve.configuration = room.configuration_revision;
+        auto_curve.was_at_or_below = auto_curve.lower = false;
+        reset_curve_timer();
+    }
+    if (room.learned_offset != auto_curve.stored) {
+        auto_curve.stored = room.learned_offset;
+        auto_curve.restore = true;
+    }
+    if (room.curve_reset != auto_curve.reset) {
+        auto_curve.reset = room.curve_reset;
+        reset_curve_timer();
+    }
+    if (!room_ready(view, &room) || !panel_curve_ready(view, &room)) {
+        reset_curve_timer();
+        auto_curve.lower = false;
+        return;
+    }
+    if (room.temperature.value <= room.target.value) {
+        auto_curve.was_at_or_below = true;
+        auto_curve.lower = false;
+    }
+    const panel_hm_reading_t *fields = view->fields;
+    bool heating = panel_curve_heating(view);
+    if (room.temperature.value >= room.target.value || !fields[PANEL_HM_VALVE].known ||
+        fields[PANEL_HM_VALVE].value != 0 || !fields[PANEL_HM_COMPRESSOR].known ||
+        fields[PANEL_HM_POWER_STATE].value != 1 || fields[PANEL_HM_MODE].value == 3 ||
+        auto_curve.restore || (request.phase != CV_IDLE && request.action == PANEL_CV_SHIFT)) {
+        reset_curve_timer();
+    } else {
+        if (auto_curve.running) auto_curve.elapsed += now - auto_curve.last;
+        auto_curve.running = heating;
+    }
+    auto_curve.last = now;
+    if (function_change.active || request.phase != CV_IDLE) return;
+    int current = (int)view->curve_correction.value;
+    int next;
+    bool learn = false;
+    if (auto_curve.restore) {
+        auto_curve.restore = false;
+        next = room.learned_offset;
+        auto_curve.running = heating && room.temperature.value < room.target.value;
+    } else if (auto_curve.lower) {
+        auto_curve.lower = false;
+        next = current - 1;
+        learn = true;
+    } else if (heating && auto_curve.elapsed >= CURVE_INTERVAL_MS) {
+        next = current + 1;
+        learn = true;
+        reset_curve_timer();
+    } else return;
+    if (!panel_curve_allowed(view, &room, next)) return;
+    if (queue_request(PANEL_CV_SHIFT, next, view, false, true)) {
+        request.curve_configuration = room.configuration_revision;
+        request.curve_target = target;
+        request.learn_curve = learn && night_time();
+    }
 }
 
 static void prepare_goal_change(void)
@@ -674,6 +806,7 @@ void panel_control_broker_tick(void)
         (request.action == PANEL_CV_ROOM_TARGET && panel_internal_thermostat(&view))))
         prepare_room_request(&view);
     prepare_powerful(&view);
+    prepare_auto_curve(&view);
     prepare_tank_control(&view);
     int goal; uint64_t goal_version;
     if (now >= goal_retry_ms &&
@@ -695,6 +828,13 @@ void panel_control_broker_tick(void)
         cancel_reason = "Request cancelled; MQTT feedback unavailable";
     else if (!cv_supported(request.action, request.field, &view))
         cancel_reason = "Request cancelled; control settings unavailable or changed";
+    if (!cancel_reason && request.action == PANEL_CV_SHIFT) {
+        panel_room_control_input_t room;
+        panel_room_control_input(&room);
+        if (room.curve_auto != request.owned ||
+            (request.owned && room.configuration_revision != request.curve_configuration))
+            cancel_reason = "Request cancelled; curve control changed";
+    }
     if (!cancel_reason && request.action == PANEL_CV_ROOM_TARGET) {
         panel_room_control_input_t room;
         panel_room_control_input(&room);
@@ -726,7 +866,10 @@ void panel_control_broker_tick(void)
             if (request.owned) panel_master_cancel_cv();
             if (request.owned && request.action == PANEL_CV_TANK_TARGET) failed_tank.known = false;
             if (request.action == PANEL_CV_TANK_TARGET) tank_failed = false;
+            if (request.learn_curve && night_time())
+                panel_curve_learn(request.curve_target, request.value);
             if (request.function_command) {
+                curve_shutdown_confirmed();
                 function_change.source_mode = (int)view.fields[PANEL_HM_MODE].value;
                 function_change.source_power = (int)view.fields[PANEL_HM_POWER_STATE].value;
             }

@@ -28,10 +28,12 @@ bool panel_mqtt_publish(const char *topic, const char *payload) {
 static int reported_mode = 3, sensor = 0;
 static float measured = 20.4f;
 static uint64_t powerful_edit;
-static int powerful_mode;
+static int powerful_mode, correction;
+static bool curve_auto;
+static uint64_t curve_reset;
 void panel_room_control_input(panel_room_control_input_t *input) {
     *input = (panel_room_control_input_t){
-        .powerful_edit = powerful_edit, .powerful_stop_tenths = 5, .powerful_stop_enabled = true,
+        .curve_reset = curve_reset, .curve_auto = curve_auto, .powerful_edit = powerful_edit, .powerful_stop_tenths = 5, .powerful_stop_enabled = true,
         .temperature = {.known = true, .value = measured},
         .target = {.known = true, .value = 20.5f}
     };
@@ -63,6 +65,7 @@ void panel_heishamon_snapshot(uint64_t now, panel_hm_snapshot_t *state) {
     state->mqtt_status = mqtt_live ? PANEL_HM_LIVE : PANEL_HM_UNAVAILABLE;
     state->fields[PANEL_HM_ZONE_SENSOR] = (panel_hm_reading_t){.known=true, .value=sensor};
     state->fields[PANEL_HM_ZONE_REQUEST] = (panel_hm_reading_t){.known=true, .value=20};
+    state->curve_correction = (panel_hm_reading_t){.known = sensor == 0, .value = correction};
     state->fields[PANEL_HM_MODE].known = true;
     state->fields[PANEL_HM_MODE].value = reported_mode;
     state->fields[PANEL_HM_POWER_STATE].known = true;
@@ -201,6 +204,25 @@ int main(int argc, char **argv) {
     measured = 20;
     assert(panel_master_queue_cv(expected_command, "0", now_ms+15000, session));
     panel_master_tick("fixture", 1883); assert(sends == 6);
+    expected_command = "pump/commands/SetZ1HeatRequestTemperature";
+    sensor = 0; correction = -1; measured = 20;
+    assert(!panel_master_queue_cv(expected_command, "0", now_ms+15000, session));
+    curve_auto = true;
+    assert(!panel_master_queue_cv(expected_command, "-0", now_ms+15000, session));
+    assert(!panel_master_queue_cv(expected_command, "1", now_ms+15000, session));
+    assert(panel_master_queue_cv(expected_command, "0", now_ms+15000, session));
+    ++curve_reset; measured = 20.01f;
+    panel_master_tick("fixture", 1883); assert(sends == 6);
+    measured = 20;
+    assert(panel_master_queue_cv(expected_command, "0", now_ms+15000, session));
+    panel_master_tick("fixture", 1883); assert(sends == 7);
+    measured = 21; reported_mode = 3; expected_payload = "-2";
+    assert(panel_master_queue_cv(expected_command, "-2", now_ms+15000, session));
+    curve_auto = false;
+    panel_master_tick("fixture", 1883); assert(sends == 7);
+    curve_auto = true;
+    assert(panel_master_queue_cv(expected_command, "-2", now_ms+15000, session));
+    panel_master_tick("fixture", 1883); assert(sends == 8);
     uint64_t generation = state.generation;
     panel_master_stop();
     char own[48]; snprintf(own, sizeof(own), "online %s", state.self);

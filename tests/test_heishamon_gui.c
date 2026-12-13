@@ -87,8 +87,8 @@ static void assert_back_position(lv_obj_t *root, int size)
 
 static void assert_power_in_reading_card(lv_obj_t *root)
 {
-    lv_obj_t *icon = find_text(root, LV_SYMBOL_POWER); assert(icon);
-    lv_obj_t *button = lv_obj_get_parent(icon), *card = lv_obj_get_parent(button);
+    lv_obj_t *button = find_type(root, &lv_switch_class); assert(button);
+    lv_obj_t *card = lv_obj_get_parent(button);
     assert(find_type(card, &lv_arc_class));
     lv_obj_update_layout(root);
     lv_area_t bounds, container; lv_obj_get_coords(button, &bounds); lv_obj_get_coords(card, &container);
@@ -218,6 +218,8 @@ int main(int argc, char **argv)
     assert(find_text(screen, "-5 K") && find_text(screen, "Weather curve"));
     assert(find_text(screen, "Legacy data"));
     assert(find_text(screen, "Installation settings"));
+    assert(find_text(screen, "Learned curve offsets"));
+    assert(find_text(screen, "16.0 °C") && find_text(screen, "22.0 °C") && find_text(screen, "0 K"));
     assert(find_text(screen, "Zone 1 sensor"));
     const char *installer_host = getenv("AQUAREA_TEST_HEISHAMON_HOST");
     if (installer_host) {
@@ -261,6 +263,9 @@ int main(int argc, char **argv)
         char path[512];
         snprintf(path, sizeof(path), "%s.installation.bmp", argv[2]);
         screenshot(display, path);
+        lv_obj_scroll_to_view(find_text(screen, "19.0 °C"), LV_ANIM_OFF);
+        snprintf(path, sizeof(path), "%s.offsets.bmp", argv[2]);
+        screenshot(display, path);
     }
     lv_obj_send_event(lv_obj_get_parent(find_text(screen, "Back")), LV_EVENT_CLICKED, NULL);
     assert(!find_text(screen, "Heat pump details"));
@@ -290,15 +295,13 @@ int main(int argc, char **argv)
     click_text(screen, "TANK");
     lv_obj_t *tank_settings = lv_obj_get_child(screen, -1);
     assert(find_text(tank_settings, "Prevent unnecessary tank heating"));
-    lv_obj_t *tank_off = lv_obj_get_parent(find_text(tank_settings, "Off"));
-    lv_obj_t *tank_on = lv_obj_get_parent(find_text(tank_settings, "On"));
-    assert(lv_obj_has_state(tank_off, LV_STATE_CHECKED));
-    assert(!lv_obj_has_state(tank_on, LV_STATE_DISABLED));
-    click_text(tank_settings, "On");
-    assert(lv_obj_has_state(tank_on, LV_STATE_CHECKED));
-    click_text(tank_settings, "Off");
-    assert(lv_obj_has_state(tank_off, LV_STATE_CHECKED));
-    click_text(tank_settings, "On");
+    lv_obj_t *prevention = find_type(lv_obj_get_parent(find_text(tank_settings, "Tank control")), &lv_switch_class);
+    assert(prevention && !lv_obj_has_state(prevention, LV_STATE_CHECKED));
+    tap_button(pointer, prevention);
+    assert(lv_obj_has_state(prevention, LV_STATE_CHECKED));
+    tap_button(pointer, prevention);
+    assert(!lv_obj_has_state(prevention, LV_STATE_CHECKED));
+    tap_button(pointer, prevention);
     click_text(tank_settings, "Back");
     // Settings must remain usable while background labels update.
     lv_obj_t *gear = lv_obj_get_parent(find_text(screen, LV_SYMBOL_SETTINGS));
@@ -321,13 +324,14 @@ int main(int argc, char **argv)
     tap_button(pointer, lv_obj_get_parent(find_text(stop_row, "+")));
     assert(find_text(stop_row, "0.6 °C"));
     lv_obj_t *start_row = lv_obj_get_parent(find_text(overlay, "Powerful (90 min)"));
-    assert(find_text(start_row, "On") && find_text(stop_row, "On"));
-    tap_button(pointer, lv_obj_get_parent(find_text(start_row, "On")));
-    assert(find_text(start_row, "Off") && find_text(stop_row, "On"));
-    tap_button(pointer, lv_obj_get_parent(find_text(stop_row, "On")));
-    assert(find_text(start_row, "Off") && find_text(stop_row, "Off"));
-    tap_button(pointer, lv_obj_get_parent(find_text(start_row, "Off")));
-    assert(find_text(start_row, "On") && find_text(stop_row, "Off"));
+    lv_obj_t *start = find_type(start_row, &lv_switch_class), *stop = find_type(stop_row, &lv_switch_class);
+    assert(start && stop && lv_obj_has_state(start, LV_STATE_CHECKED) && lv_obj_has_state(stop, LV_STATE_CHECKED));
+    tap_button(pointer, start);
+    assert(!lv_obj_has_state(start, LV_STATE_CHECKED) && lv_obj_has_state(stop, LV_STATE_CHECKED));
+    tap_button(pointer, stop);
+    assert(!lv_obj_has_state(start, LV_STATE_CHECKED) && !lv_obj_has_state(stop, LV_STATE_CHECKED));
+    tap_button(pointer, start);
+    assert(lv_obj_has_state(start, LV_STATE_CHECKED) && !lv_obj_has_state(stop, LV_STATE_CHECKED));
     tap_button(pointer, lv_obj_get_parent(find_text(overlay, "+")));
     assert(find_text(overlay, "1.5 °C"));
     tap_button(pointer, lv_obj_get_parent(find_text(overlay, "-")));
@@ -591,17 +595,9 @@ int main(int argc, char **argv)
     expanded = lv_obj_get_child(screen, lv_obj_get_child_count(screen) - 1);
     assert(find_text(expanded, "Space heating"));
     lv_obj_t *heating_card = lv_obj_get_parent(find_text(expanded, "Space heating"));
-    unsigned heating_buttons = 0;
-    for (uint32_t i = 0; i < lv_obj_get_child_count(heating_card); ++i) {
-        lv_obj_t *child = lv_obj_get_child(heating_card, i);
-        if (lv_obj_check_type(child, &lv_obj_class) && (find_text(child, "On") || find_text(child, "Off"))) {
-            assert(lv_obj_has_state(child, LV_STATE_DISABLED));
-            ++heating_buttons;
-        }
-    }
-    assert(heating_buttons == 0);
-    assert(find_text(expanded, LV_SYMBOL_POWER));
-    assert(!lv_obj_has_state(lv_obj_get_parent(find_text(expanded, LV_SYMBOL_POWER)), LV_STATE_DISABLED));
+    assert(!find_type(heating_card, &lv_switch_class));
+    lv_obj_t *cv_switch = find_type(expanded, &lv_switch_class);
+    assert(cv_switch && !lv_obj_has_state(cv_switch, LV_STATE_DISABLED));
     assert(!lv_obj_has_state(lv_obj_get_parent(find_text(expanded, "+")), LV_STATE_DISABLED));
     if (settings_screenshot && *settings_screenshot) {
         char automatic_path[512];
@@ -614,12 +610,20 @@ int main(int argc, char **argv)
     assert(find_text(expanded, "Panasonic room target") && find_text(expanded, "17 °C"));
     assert(find_text(expanded, "19.0 °C"));
     assert(lv_obj_has_flag(lv_obj_get_parent(find_text(expanded, "+1 K")), LV_OBJ_FLAG_HIDDEN));
+    lv_obj_t *auto_switch = find_type(lv_obj_get_parent(find_text(expanded, "Auto")), &lv_switch_class);
+    assert(auto_switch && lv_obj_has_flag(auto_switch, LV_OBJ_FLAG_HIDDEN));
     receive("main/Z1_Sensor_Settings", "0");
     receive("main/Heating_Mode", "0");
     receive("main/Z1_Heat_Request_Temp", "-4");
     refresh();
     assert(find_text(expanded, "Curve shift"));
     assert(!lv_obj_has_flag(lv_obj_get_parent(find_text(expanded, "+1 K")), LV_OBJ_FLAG_HIDDEN));
+    assert(!lv_obj_has_flag(auto_switch, LV_OBJ_FLAG_HIDDEN) && !lv_obj_has_state(auto_switch, LV_STATE_CHECKED));
+    tap_button(pointer, auto_switch);
+    assert(lv_obj_has_state(auto_switch, LV_STATE_CHECKED));
+    assert(lv_obj_has_state(lv_obj_get_parent(find_text(expanded, "+1 K")), LV_STATE_DISABLED));
+    tap_button(pointer, auto_switch);
+    assert(!lv_obj_has_state(auto_switch, LV_STATE_CHECKED));
     click_text(expanded, "+1 K");
     assert(!lv_obj_has_state(lv_obj_get_parent(find_text(expanded, "+1 K")), LV_STATE_DISABLED));
     assert(!lv_obj_has_state(lv_obj_get_parent(find_text(expanded, "-1 K")), LV_STATE_DISABLED));
@@ -643,11 +647,7 @@ int main(int argc, char **argv)
     assert(lv_color_eq(lv_obj_get_style_text_color(list_symbol, 0), lv_color_hex(0xF0F5F5)));
     assert(lv_color_eq(lv_obj_get_style_text_color(settings_symbol, 0), lv_color_hex(0xF0F5F5)));
     assert(!find_text(expanded, "CV follower") && !find_text(expanded, "CV master"));
-    for (uint32_t i = 0; i < lv_obj_get_child_count(heating_card); ++i) {
-        lv_obj_t *child = lv_obj_get_child(heating_card, i);
-        if (lv_obj_check_type(child, &lv_obj_class) && (find_text(child, "On") || find_text(child, "Off")))
-            assert(lv_obj_has_state(child, LV_STATE_DISABLED));
-    }
+    assert(lv_obj_has_state(cv_switch, LV_STATE_DISABLED));
     assert(!lv_obj_has_state(lv_obj_get_parent(find_text(expanded, "+1 K")), LV_STATE_DISABLED));
     click_text(expanded, "Back");
     lv_obj_t *tank_card = lv_obj_get_parent(find_text(screen, "TANK"));
@@ -668,6 +668,8 @@ int main(int argc, char **argv)
     receive("main/DHW_Heat_Delta", "-8");
     panel_control_broker_tick(); // Follower: goal state may publish, pump commands may not.
     refresh();
+    assert(!find_type(screen, &lv_switch_class));
+    assert(find_text(lv_obj_get_parent(find_text(screen, "CV")), LV_SYMBOL_POWER));
     lv_obj_t *home_power = lv_obj_get_parent(find_text(tank_card, LV_SYMBOL_POWER));
     lv_obj_update_layout(screen);
     lv_area_t home_bounds, home_power_bounds; lv_obj_get_coords(tank_card, &home_bounds); lv_obj_get_coords(home_power, &home_power_bounds);
@@ -693,7 +695,7 @@ int main(int argc, char **argv)
     lv_obj_update_layout(tank_page);
     lv_area_t tank_bounds; lv_obj_get_coords(tank_page, &tank_bounds);
     assert_visible_controls(tank_page, &tank_bounds);
-    lv_obj_t *tank_power = lv_obj_get_parent(find_text(tank_page, LV_SYMBOL_POWER));
+    lv_obj_t *tank_power = find_type(tank_page, &lv_switch_class);
     assert(!lv_obj_has_state(tank_power, LV_STATE_DISABLED));
     if (settings_screenshot && *settings_screenshot) {
         char tank_path[512]; snprintf(tank_path, sizeof(tank_path), "%s.tank.bmp", settings_screenshot);

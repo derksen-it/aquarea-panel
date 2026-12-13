@@ -71,6 +71,7 @@ int main(void) {
             char topic[160]; panel_tank_goal_topic(topic, sizeof(topic));
             ok = panel_heishamon_receive(topic, command + 10, strlen(command + 10), panel_now_ms());
         }
+        else if (!strncmp(command, "curve_auto ", 11)) ok = panel_settings_save_curve_auto(command[11] == '1');
         else if (!strncmp(command, "stop_on ", 8)) ok = panel_settings_save_powerful_enabled(true, command[8] == '1');
         else if (!strncmp(command, "echo ", 5)) panel_settings_sync_receive(stop_topic, command + 5, 1, false);
         else if (!strcmp(command, "publish")) {
@@ -107,6 +108,11 @@ int main(void) {
         panel_settings_snapshot(&state);
         cJSON *root = cJSON_CreateObject();
         cJSON_AddBoolToObject(root, "ok", ok);
+        panel_room_control_input_t room_input;
+        panel_room_control_input(&room_input);
+        panel_curve_table_t table; panel_curve_snapshot(&table);
+        cJSON_AddNumberToObject(root, "offset", panel_curve_lookup(&table, 203));
+        cJSON_AddBoolToObject(root, "curve_auto", room_input.curve_auto);
         cJSON_AddBoolToObject(root, "stop_on", state.powerful_stop_enabled);
         cJSON_AddNumberToObject(root, "published_stop", published_stop ? published_stop - '0' : -1);
         cJSON_AddNumberToObject(root, "cutoff", state.powerful_stop_tenths);
@@ -169,6 +175,24 @@ class SettingsTest(unittest.TestCase):
         self.assertTrue(self.command(probe, "echo 1")["stop_on"])
         self.assertFalse(self.command(probe, "echo 0")["stop_on"])  # Later peer change.
         self.assertEqual(self.command(probe, "publish")["published_stop"], -1)
+
+    def test_offset_restore_and_validation(self):
+        path = Path(str(self.path) + ".offset")
+        path.parent.mkdir(exist_ok=True)
+        for value, expected in (("050,050,050,050,050,203,203,351,351,351", 2),
+                                ("050,050,050,050,050,203,202,351,351,351", 0),
+                                ("050,050,050,050,050,203,203,351,351,352", 0),
+                                ("bad", 0)):
+            path.write_text(f"aquarea-settings-v1\ncurve_offsets={value}\n")
+            self.assertEqual(self.command(self.probe())["offset"], expected)
+
+    def test_curve_auto_preference(self):
+        probe = self.probe()
+        self.assertFalse(self.command(probe)["curve_auto"])
+        self.assertTrue(self.command(probe, "curve_auto 1")["curve_auto"])
+        self.assertTrue(self.command(self.probe())["curve_auto"])
+        Path(str(self.path) + ".curve").write_text("aquarea-settings-v1\ncurve_auto=2\n")
+        self.assertFalse(self.command(self.probe())["curve_auto"])
 
     def test_powerful_stop(self):
         probe = self.probe()
