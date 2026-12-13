@@ -291,7 +291,7 @@ static lv_obj_t *slide_switch(lv_obj_t *parent, int x, int y, lv_event_cb_t clic
     return control;
 }
 
-static lv_obj_t *home_power_button(lv_obj_t *parent, bool tank)
+static lv_obj_t *function_power_button(lv_obj_t *parent, bool tank)
 {
     const int size = 44;
     lv_obj_t *button = box(parent, 254, 22, size, size, CARD, size / 2);
@@ -304,11 +304,6 @@ static lv_obj_t *home_power_button(lv_obj_t *parent, bool tank)
         compact ? &lv_font_montserrat_20 : &lv_font_montserrat_26, MUTED));
     if (lv_group_get_default()) lv_group_add_obj(lv_group_get_default(), button);
     return button;
-}
-
-static lv_obj_t *function_power_button(lv_obj_t *parent, bool tank)
-{
-    return slide_switch(parent, 222, 18, function_power_click, tank);
 }
 
 static lv_obj_t *back_button(lv_obj_t *parent, lv_event_cb_t callback)
@@ -1023,7 +1018,7 @@ static void thermostat(lv_obj_t *parent, int x, int y, bool tank, thermostat_vie
     lv_obj_set_style_border_width(card, 1, 0);
     lv_obj_set_style_border_color(card, lv_color_hex(BORDER), 0);
     equipment_icon(card, tank, accent);
-    home_power_buttons[tank ? 1 : 0] = home_power_button(card, tank);
+    home_power_buttons[tank ? 1 : 0] = function_power_button(card, tank);
     label(card, tank ? "TANK" : "CV", 82, 22,
           compact ? &lv_font_montserrat_20 : &lv_font_montserrat_26, TEXT);
     view->subtitle = label(card, tank ? "Hot water" : "Space heating", 82, 55, small_font(), MUTED);
@@ -1247,16 +1242,12 @@ static void refresh(lv_timer_t *timer)
         bool supported = tank || (field[PANEL_HM_MODE].value == 0 || field[PANEL_HM_MODE].value == 3 || field[PANEL_HM_MODE].value == 4);
         bool enabled = command.available && command.functions_known && state.mqtt_status == PANEL_HM_LIVE &&
             !command.cv_busy && supported && (tank || master.master);
-        if (i < 2) {
-            uint32_t accent = tank ? WATER : HEAT;
-            lv_obj_set_style_bg_color(power_buttons[i], lv_color_hex(on ? tank ? 0x203D47 : 0x3C332E : CARD), 0);
-            lv_obj_set_style_border_color(power_buttons[i], lv_color_hex(on ? accent : BORDER), 0);
-            lv_obj_set_style_text_color(lv_obj_get_child(power_buttons[i], 0), lv_color_hex(on ? accent : MUTED), 0);
-            if (on) lv_obj_add_state(power_buttons[i], LV_STATE_CHECKED);
-            else lv_obj_remove_state(power_buttons[i], LV_STATE_CHECKED);
-        } else {
-            show_switch(power_buttons[i], on);
-        }
+        uint32_t accent = tank ? WATER : HEAT;
+        lv_obj_set_style_bg_color(power_buttons[i], lv_color_hex(on ? tank ? 0x203D47 : 0x3C332E : CARD), 0);
+        lv_obj_set_style_border_color(power_buttons[i], lv_color_hex(on ? accent : BORDER), 0);
+        lv_obj_set_style_text_color(lv_obj_get_child(power_buttons[i], 0), lv_color_hex(on ? accent : MUTED), 0);
+        if (on) lv_obj_add_state(power_buttons[i], LV_STATE_CHECKED);
+        else lv_obj_remove_state(power_buttons[i], LV_STATE_CHECKED);
         if (enabled) lv_obj_remove_state(power_buttons[i], LV_STATE_DISABLED);
         else lv_obj_add_state(power_buttons[i], LV_STATE_DISABLED);
         lv_obj_set_style_opa(power_buttons[i], enabled ? LV_OPA_COVER : LV_OPA_40, 0);
@@ -1372,9 +1363,8 @@ static void refresh(lv_timer_t *timer)
     refresh_details(&state);
 }
 
-static void screen_deleted(lv_event_t *event)
+static void reset_screen(void)
 {
-    (void)event;
     if (refresh_timer) { lv_timer_delete(refresh_timer); refresh_timer = NULL; }
     cv_overlay = cv_message = cv_command_message = cv_heating_caption = NULL;
     memset(&expanded_cv, 0, sizeof(expanded_cv));
@@ -1392,25 +1382,17 @@ static void screen_deleted(lv_event_t *event)
     details_status = NULL;
 }
 
+static void screen_deleted(lv_event_t *event)
+{
+    (void)event;
+    reset_screen();
+}
+
 void panel_gui_start(void)
 {
-    if (refresh_timer) { lv_timer_delete(refresh_timer); refresh_timer = NULL; }
+    reset_screen();
     screen_size = lv_display_get_horizontal_resolution(lv_display_get_default());
     compact = screen_size < 600;
-    cv_overlay = cv_message = cv_command_message = cv_heating_caption = NULL;
-    memset(&expanded_cv, 0, sizeof(expanded_cv));
-    settings_overlay = NULL;
-    tank_overlay = tank_power_button = cv_power_button = tank_cycle = tank_pump_target = tank_threshold = tank_command_message = NULL;
-    tank_control_switch = NULL;
-    tank_control_save_failed = false;
-    memset(&expanded_tank, 0, sizeof(expanded_tank));
-    memset(home_power_buttons, 0, sizeof(home_power_buttons));
-    mqtt_overlay = mqtt_mode = mqtt_address = mqtt_address_label = NULL;
-    mqtt_message = mqtt_keyboard = mqtt_description = NULL;
-    settings_icon = details_icon = panel_count = NULL;
-    settings_host = settings_message = settings_keyboard = settings_sensor = settings_target = powerful_threshold_value = powerful_stop_value = NULL;
-    details_overlay = NULL;
-    details_status = NULL;
     lv_obj_t *screen = lv_screen_active();
     lv_obj_clean(screen);
     lv_obj_remove_flag(screen, LV_OBJ_FLAG_SCROLLABLE);

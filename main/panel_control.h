@@ -1,5 +1,6 @@
 #pragma once
 #include <stdbool.h>
+#include "panel_heishamon.h"
 
 /* Current request only; never retained, retried or persisted. */
 typedef enum {
@@ -26,4 +27,6 @@ bool panel_control_adjust_curve(int step);
 void panel_control_snapshot(panel_cv_command_snapshot_t *snapshot);
 /* Serialized MQTT worker hooks, shared by internal broker and external client. */
 void panel_control_broker_tick(void);
+/* Called by the master worker without the master mutex. */
+bool panel_control_validate_cv_switch(const panel_hm_snapshot_t *view);
 void panel_control_broker_stopped(void);

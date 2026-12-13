@@ -687,7 +687,7 @@ bool panel_heishamon_receive_mqtt(const char *topic, const void *payload, size_t
             if (value <= 75 && (!tank_goal.value.known || tank_goal.value.value != value)) {
                 tank_goal.value.known = true; tank_goal.value.value = value;
                 tank_goal.value.revision = ++revision;
-                tank_goal.publish = false; tank_goal.dirty = true;
+                tank_goal.dirty = true;
             }
         }
         pthread_mutex_unlock(&mutex); return true;

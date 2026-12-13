@@ -1,5 +1,6 @@
 #define _POSIX_C_SOURCE 200809L
 #include "panel_master.h"
+#include "panel_control.h"
 #include "panel_mqtt_lease.h"
 #include "panel_mqtt_tick.h"
 #include "panel_tank.h"
@@ -32,7 +33,7 @@ static char master_topic[160], fixed_id[24], online[48], offline[48];
 static bool initialized, first_claim = true, lease_started, pending, pending_tank;
 static char pending_topic[160], pending_payload[4];
 static int pending_mode, pending_power, pending_zone_target, pending_sensor;
-static bool pending_power_known, pending_zone;
+static bool pending_power_known, pending_zone, pending_switch;
 static uint64_t pending_configuration, pending_reset;
 static uint64_t command_generation;
 static uint64_t last_owner_ms, next_announce_ms, attempt_deadline, retry_at;
@@ -252,6 +253,7 @@ bool panel_master_queue_cv(const char *topic, const char *payload,
         pending_session = mqtt_generation;
         pending_mode = (int)model.fields[PANEL_HM_MODE].value;
         pending_tank = tank;
+        pending_switch = mode || power;
         pending_powerful_edit = edit;
         pending_powerful_stop = stop;
         if (zone) {
@@ -321,6 +323,7 @@ void panel_master_tick(const char *host, int port)
     uint64_t deadline = pending_deadline, session = pending_session, generation = state.generation;
     int source_mode = pending_mode;
     bool sends_tank = pending_tank;
+    bool sends_switch = pending_switch;
     uint64_t edit = pending_powerful_edit;
     bool stop = pending_powerful_stop;
     bool sends_zone = pending_zone;
@@ -339,17 +342,10 @@ void panel_master_tick(const char *host, int port)
     if (send) {
         now = panel_now_ms();
         panel_hm_snapshot_t model;
-        panel_master_snapshot_t master;
         panel_heishamon_snapshot(now, &model);
-        panel_master_snapshot(&master);
-        pthread_mutex_lock(&mutex);
-        bool cancelled = command_generation != command_revision;
-        pthread_mutex_unlock(&mutex);
         panel_room_control_input_t input;
         if (sends_zone) panel_room_control_input(&input);
-        /* Dispatch may have waited behind networking. Recheck the original
-         * command deadline, MQTT session and ownership immediately before send. */
-        if (!cancelled && now < deadline && model.mqtt_status == PANEL_HM_LIVE && model.mqtt_generation == session &&
+        bool valid = now < deadline && model.mqtt_status == PANEL_HM_LIVE && model.mqtt_generation == session &&
             model.fields[PANEL_HM_MODE].known && model.fields[PANEL_HM_MODE].value == source_mode &&
             (sends_tank ? panel_tank_write_allowed(&model) : zone_sensor(&model) == source_sensor) &&
             (!sends_zone || (input.configuration_revision == configuration &&
@@ -357,7 +353,13 @@ void panel_master_tick(const char *host, int port)
                 zone_target_current(&model, zone_target, &input))) &&
             ((!edit && !stop) || powerful_current(&model, stop, &edit)) &&
             (!source_power_known || (model.fields[PANEL_HM_POWER_STATE].known && model.fields[PANEL_HM_POWER_STATE].value == source_power)) &&
-            master.master && master.generation == generation && !panel_mqtt_lease_cv(topic, value))
-            panel_master_stop();
+            (!sends_switch || panel_control_validate_cv_switch(&model));
+        if (!valid) return;
+        /* The control check may wait for the broker worker. Check cancellation
+         * and ownership after it, without holding the master lock across I/O. */
+        pthread_mutex_lock(&mutex);
+        bool current = command_generation == command_revision && state.master && state.generation == generation;
+        pthread_mutex_unlock(&mutex);
+        if (current && panel_now_ms() < deadline && !panel_mqtt_lease_cv(topic, value)) panel_master_stop();
     }
 }

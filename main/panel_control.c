@@ -143,7 +143,6 @@ static int idle_tank_target(const panel_hm_snapshot_t *view, int goal)
 {
     int target = goal + (int)view->fields[PANEL_HM_TANK_DELTA].value;
     if (target < PANEL_TANK_TARGET_MIN) return PANEL_TANK_TARGET_MIN;
-    if (target > PANEL_TANK_TARGET_MAX) return PANEL_TANK_TARGET_MAX;
     return target;
 }
 
@@ -205,6 +204,41 @@ static int room_demand(const panel_room_control_input_t *input)
     if (input->temperature.value > input->target.value) return 3;
     if (input->temperature.value < input->target.value) return 4;
     return 0; /* Exact equality keeps the present state. */
+}
+
+static bool automatic_switch_current(const panel_hm_snapshot_t *view, bool dispatch)
+{
+    const panel_hm_reading_t *f = view->fields;
+    panel_room_control_input_t room;
+    panel_room_control_input(&room);
+    int demand = room_demand(&room);
+    /* Equality preserves an already dispatched change, but cannot start one. */
+    return f[PANEL_HM_ZONE_SENSOR].known && f[PANEL_HM_ZONE_SENSOR].value == 0 &&
+        !cv_manual_paused && room.temperature.known && room.target.known &&
+        (demand == function_change.demand || (!dispatch && !demand)) &&
+        room.configuration_revision == function_change.room_configuration &&
+        f[PANEL_HM_DEFROST].known && f[PANEL_HM_DEFROST].value == 0 &&
+        (!view->error_known || !strcmp(view->error, "No error"));
+}
+
+/* The master connection can be delayed by a heartbeat or an MQTT poll.
+ * A discarded automatic switch never went on the wire, so allow a fresh decision. */
+bool panel_control_validate_cv_switch(const panel_hm_snapshot_t *view)
+{
+    pthread_mutex_lock(&mutex);
+    bool valid = request.phase == CV_WAITING && request.function_command &&
+        function_change.active && !function_change.tank;
+    if (valid && function_change.automatic) {
+        valid = automatic_switch_current(view, true);
+        if (!valid) {
+            function_change.active = false;
+            request.phase = CV_IDLE;
+            room_decision.evaluated = false;
+            snprintf(request.message, sizeof(request.message), "Request cancelled; heating demand changed");
+        }
+    }
+    pthread_mutex_unlock(&mutex);
+    return valid;
 }
 
 /* Caller holds mutex; the broker thread is the only publisher. */
@@ -300,15 +334,7 @@ static void prepare_function_change(const panel_hm_snapshot_t *view)
     bool valid = view->mqtt_status == PANEL_HM_LIVE && view->mqtt_generation == function_change.mqtt_generation &&
         f[PANEL_HM_MODE].known && f[PANEL_HM_POWER_STATE].known &&
         (function_change.tank || (master.master && master.generation == function_change.master_generation));
-    if (valid && function_change.automatic) {
-        panel_room_control_input_t room; panel_room_control_input(&room);
-        int demand = room_demand(&room);
-        valid = f[PANEL_HM_ZONE_SENSOR].known && f[PANEL_HM_ZONE_SENSOR].value == 0 &&
-            !cv_manual_paused && room.temperature.known && room.target.known &&
-            (!demand || demand == function_change.demand) && room.configuration_revision == function_change.room_configuration &&
-            f[PANEL_HM_DEFROST].known && f[PANEL_HM_DEFROST].value == 0 &&
-            (!view->error_known || !strcmp(view->error, "No error"));
-    }
+    if (valid && function_change.automatic) valid = automatic_switch_current(view, false);
     bool waiting_mode = request.phase != CV_IDLE && request.function_command && request.action == PANEL_CV_HEATING;
     bool waiting_power = request.phase != CV_IDLE && request.function_command && request.action == PANEL_CV_POWER;
     if (valid) valid = (mode_class((int)f[PANEL_HM_MODE].value) == mode_class(function_change.source_mode) ||
@@ -674,9 +700,10 @@ static void prepare_tank_control(const panel_hm_snapshot_t *view)
     bool stopped = activity_known && tank_ready(view) &&
         (fields[PANEL_HM_COMPRESSOR].value == 0 ||
          (fields[PANEL_HM_VALVE].value == 0 && fields[PANEL_HM_MODE].value != 3));
-    if (!tank_control.initialized) {
-        /* Startup feedback can arrive in any order. Never assume an idle tank
-         * while waiting for the pump to report an existing heating cycle. */
+    /* A cycle may have started while disconnected. Re-evaluate an idle tank
+     * from fresh activity readings, but keep a known cycle until completion. */
+    if (!tank_control.initialized ||
+        (!tank_control.heating && tank_control.mqtt_generation != view->mqtt_generation)) {
         if (measured > threshold && !stopped &&
             (!activity_known || !tank_ready(view) || fields[PANEL_HM_VALVE].value != 1 ||
              fields[PANEL_HM_TANK_TARGET].value != goal.value)) return;

@@ -56,8 +56,8 @@
   time is unknown. Never persist daytime changes just because the sun sets.
   Cover timing with test_tank_control.py, ordering and solar calculations
   with test_heishamon.py and synchronization with test_mqtt_service.py.
-- Keep round power buttons on the CV and TANK home cards. Use the shared
-  LVGL slide switch elsewhere. All power controls show
+- Keep round power buttons on the CV and TANK home and detail cards.
+  Use the shared LVGL slide switch elsewhere. All power controls show
   confirmed state. Keep multi-option duration and level selectors as buttons.
 
 ## Automatic Powerful control

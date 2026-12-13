@@ -268,6 +268,38 @@ int main(int argc, char **argv) {
         assert(panel_heishamon_receive_mqtt(topic,"58",2,now_ms,true));
         assert(state().tank_target==58); return 0;
     }
+    if (!strncmp(scenario, "dispatch_", 9)) {
+        bool manual = !strcmp(scenario, "dispatch_manual");
+        bool power = !strcmp(scenario, "dispatch_power");
+        if (power) feedback("Operating_Mode_State", "0");
+        if (manual) {
+            assert(panel_control_set_function(false, true));
+        } else {
+            panel_target_local(200);
+            assert(panel_room_select("sensors/room/temperature"));
+            room_reading(power ? "21" : "19");
+        }
+        tick();
+        expect(0, power ? "SetHeatpump" : "SetOperationMode", power ? 0 : 4);
+        panel_hm_snapshot_t view; panel_heishamon_snapshot(now_ms, &view);
+        assert(panel_control_validate_cv_switch(&view));
+        if (!strcmp(scenario, "dispatch_equal")) room_reading("20");
+        else if (!strcmp(scenario, "dispatch_defrost")) feedback("Defrosting_State", "1");
+        else if (!strcmp(scenario, "dispatch_fault")) feedback("Error", "H72");
+        else if (!strcmp(scenario, "dispatch_target")) panel_target_local(205);
+        else room_reading(power ? "19" : "21");
+        panel_heishamon_snapshot(now_ms, &view);
+        assert(panel_control_validate_cv_switch(&view) == manual);
+        if (!manual) {
+            assert(!state().cv_busy);
+            if (!strcmp(scenario, "dispatch_defrost")) {
+                tick(); assert(sends == 1);
+                feedback("Defrosting_State", "0"); tick();
+                expect(1, "SetOperationMode", 4);
+            }
+        }
+        return 0;
+    }
     if (!strcmp(scenario,"auto_cv_without_tank")) {
         feedback("Operating_Mode_State","0"); panel_target_local(200);
         assert(panel_room_select("sensors/room/temperature"));
@@ -330,6 +362,28 @@ int main(int argc, char **argv) {
     if (!strcmp(scenario,"handover")) { panel_master_test_allowed=false; panel_master_test_generation+=2; tick(); assert(sends==1); return 0; }
     if (!strcmp(scenario,"offline")) { panel_heishamon_transport_lost(); tick(); assert(sends==1); return 0; }
     confirm(); tick(); assert(sends==1);
+    if (!strcmp(scenario, "reconnect_running") || !strcmp(scenario, "reconnect_paused")) {
+        bool paused = !strcmp(scenario, "reconnect_paused");
+        if (paused) {
+            feedback("DHW_Temp", "47"); tick(); expect(1, "SetDHWTemp", 55); confirm();
+        }
+        panel_control_broker_stopped();
+        panel_heishamon_transport_lost();
+        feedback("Operating_Mode_State", "3"); feedback("Heatpump_State", "1");
+        feedback("Defrosting_State", "0"); feedback("DHW_Temp", "54");
+        feedback("DHW_Target_Temp", "55"); feedback("DHW_Heat_Delta", "-8");
+        int before = sends;
+        tick(); assert(sends == before);
+        feedback("ThreeWay_Valve_State", "1"); tick(); assert(sends == before);
+        feedback("Compressor_Freq", paused ? "0" : "42"); tick();
+        assert(state().tank_heating && sends == before);
+        if (!paused) {
+            feedback("DHW_Temp", "55"); tick(); assert(state().tank_heating && sends == before);
+            feedback("Compressor_Freq", "0");
+        }
+        feedback("DHW_Temp", "55"); tick();
+        expect(before, "SetDHWTemp", 47); return 0;
+    }
     if (!strcmp(scenario,"idle")) { feedback("DHW_Temp","52"); tick(); assert(sends==1); return 0; }
     if (!strcmp(scenario,"disable")) { panel_control_set_tank_control(false); tick(); expect(1,"SetDHWTemp",55); return 0; }
     feedback("DHW_Temp","47"); tick(); expect(1,"SetDHWTemp",55); confirm();
@@ -390,7 +444,9 @@ int main(int argc, char **argv) {
     abort();
 }
 '''
-SCENARIOS = ("target_retry", "target_retry_newer", "target_retry_incoming",
+SCENARIOS = ("dispatch_equal", "dispatch_defrost", "dispatch_fault", "dispatch_target",
+             "dispatch_reverse", "dispatch_power", "dispatch_manual", "reconnect_running", "reconnect_paused",
+             "target_retry", "target_retry_newer", "target_retry_incoming",
              "curve_late_feedback", "curve_expired_feedback", "curve_power_cycle", "curve_mode_cycle",
              "curve_heat_only", "curve_auto", "curve_guards", "curve_rise", "curve_pause", "curve_day",
              "curve_off", "curve_lower_target", "curve_manual", "curve_restore", "manual_tank_off_no_restart", "resume_after_disconnect", "resume_after_handover",

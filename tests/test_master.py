@@ -10,6 +10,7 @@ ROOT = Path(__file__).resolve().parents[1]
 HARNESS = r'''
 #define _POSIX_C_SOURCE 200809L
 #include "panel_master.h"
+#include "panel_control.h"
 #include "panel_mqtt_lease.h"
 #include "panel_heishamon.h"
 #include <assert.h>
@@ -39,7 +40,12 @@ void panel_room_control_input(panel_room_control_input_t *input) {
     };
 }
 static int reported_power = 1;
-static bool defrost;
+static bool defrost, reject_switch, cancel_during_check;
+bool panel_control_validate_cv_switch(const panel_hm_snapshot_t *view) {
+    assert(view->mqtt_status == PANEL_HM_LIVE);
+    if (cancel_during_check) panel_master_cancel_cv();
+    return !reject_switch;
+}
 static const char *expected_payload = "3", *expected_command = "pump/commands/SetOperationMode";
 static uint64_t session = 1;
 static bool mqtt_live = true, slow_announcement, cancel_announcement;
@@ -101,6 +107,16 @@ int main(int argc, char **argv) {
     assert(panel_master_queue_cv("pump/commands/SetOperationMode", "3", now_ms + 15000, session));
     assert(!panel_master_queue_cv("pump/commands/SetOperationMode", "4", now_ms + 15000, session));
     panel_master_tick("fixture", 1883); assert(sends == 1);
+    reject_switch = true;
+    assert(panel_master_queue_cv("pump/commands/SetOperationMode", "4", now_ms + 15000, session));
+    panel_master_tick("fixture", 1883); assert(sends == 1);
+    assert(panel_master_queue_cv("pump/commands/SetHeatpump", "0", now_ms + 15000, session));
+    panel_master_tick("fixture", 1883); assert(sends == 1);
+    reject_switch = false;
+    cancel_during_check = true;
+    assert(panel_master_queue_cv("pump/commands/SetOperationMode", "4", now_ms + 15000, session));
+    panel_master_tick("fixture", 1883); assert(sends == 1);
+    cancel_during_check = false;
     assert(panel_master_queue_cv("pump/commands/SetOperationMode", "3", now_ms + 1, session));
     now_ms += 2;
     panel_master_tick("fixture", 1883); assert(sends == 1); // Expired while queued.
