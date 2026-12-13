@@ -50,12 +50,14 @@ int main(void) {
             ok = panel_control_request((panel_cv_action_t)action, value);
         if (sscanf(line, "workaround %d", &value) == 1) panel_control_set_tank_control(value != 0);
         if (sscanf(line, "goal %d", &value) == 1) ok = panel_tank_goal_set(value);
-        if (sscanf(line, "tank %d", &value) == 1) ok = panel_control_adjust_tank(value);
         if (sscanf(line, "master %d", &value) == 1) panel_master_test_allowed = value != 0;
         if (sscanf(line, "curve %d", &value) == 1) ok = panel_control_adjust_curve(value);
         char topic[128];
         if (sscanf(line, "room %127s", topic) == 1) ok = panel_room_select(topic);
         if (sscanf(line, "listen %127s", topic) == 1) ok = panel_target_select(topic);
+        int start, stop;
+        if (sscanf(line, "rules %d %d", &start, &stop) == 2) panel_room_set_powerful_enabled(start, stop);
+        if (sscanf(line, "cutoff %d", &value) == 1) panel_room_set_powerful_stop(value);
         if (sscanf(line, "threshold %d", &value) == 1) panel_room_set_powerful_threshold(value);
         if (sscanf(line, "target %d", &value) == 1) panel_target_local(value);
         if (sscanf(line, "restore %d", &value) == 1) panel_target_restore_local(value, true);
@@ -66,9 +68,11 @@ int main(void) {
         }
         panel_cv_command_snapshot_t view;
         panel_control_snapshot(&view);
-        printf("CONTROL {\"ok\":%s,\"available\":%s,\"busy\":%s,\"automatic\":%s,\"curve_pending\":%s,\"curve_target\":%d,\"message\":\"%s\"}\n",
+        panel_room_control_input_t room;
+        panel_room_control_input(&room);
+        printf("CONTROL {\"ok\":%s,\"available\":%s,\"busy\":%s,\"inputs_known\":%s,\"curve_pending\":%s,\"curve_target\":%d,\"message\":\"%s\"}\n",
             ok ? "true" : "false", view.available ? "true" : "false",
-            view.busy ? "true" : "false", view.room_control ? "true" : "false",
+            view.busy ? "true" : "false", room.temperature.known && room.target.known ? "true" : "false",
             view.curve_pending ? "true" : "false", view.curve_target, view.message);
     }
     if (broker) { panel_mqtt_broker_stop(); pthread_join(broker, NULL); }
@@ -169,34 +173,33 @@ class ControlTest(unittest.TestCase):
         self.wait(lambda state: state["busy"] and "Waiting" in state["message"])
         return message
 
-    def test_tank_target_rapid_edits_on_follower_and_fresh_confirmation(self):
-        self.feedback("DHW_Target_Temp", "55")
+    def test_tank_goal_edits_on_follower_and_fresh_master_confirmation(self):
         self.command("master 0")
-        time.sleep(.1)
-        self.assertTrue(self.command("tank 1")["ok"])
-        first = self.messages.get(timeout=3)
-        self.assertEqual((first.topic, first.payload, first.retain),
-                         ("panel_test/commands/SetDHWTemp", b"56", False))
-        self.assertTrue(self.command("tank 1")["ok"])
-        self.assertTrue(self.command("tank 1")["ok"])
-        self.assertTrue(self.command("tank -1")["ok"])
-        self.feedback("DHW_Target_Temp", "56")
+        self.feedback("DHW_Target_Temp", "55")
+        self.feedback("Defrosting_State", "0")
+        for value in (56, 57, 58, 57):
+            self.assertTrue(self.command(f"goal {value}")["ok"])
+        self.assert_no_commands()
+        self.command("master 1")
         final = self.messages.get(timeout=3)
-        self.assertEqual(final.payload, b"57")
+        self.assertEqual((final.topic, final.payload, final.retain),
+                         ("panel_test/commands/SetDHWTemp", b"57", False))
+        self.feedback("DHW_Target_Temp", "56")
         self.assertTrue(self.command()["busy"])
         self.feedback("DHW_Target_Temp", "57")
         self.wait(lambda state: not state["busy"] and "Confirmed" in state["message"])
         self.assert_no_commands()
 
     def test_tank_target_bounds_and_missing_feedback(self):
-        self.assertFalse(self.command("tank 1")["ok"])
-        for value, step in (("40", -1), ("75", 1), ("54.5", 1)):
-            self.feedback("DHW_Target_Temp", value)
-            time.sleep(.05)
-            self.assertFalse(self.command(f"tank {step}")["ok"])
-        self.assertFalse(self.command("request 6 39")["ok"])
-        self.assertFalse(self.command("request 6 76")["ok"])
+        self.assertFalse(self.command("request 6 55")["ok"])
+        self.feedback("DHW_Target_Temp", "55")
+        for value in (39, 76):
+            self.assertFalse(self.command(f"goal {value}")["ok"])
+            self.assertFalse(self.command(f"request 6 {value}")["ok"])
         self.assert_no_commands()
+        self.request(6, 56, "SetDHWTemp")
+        self.feedback("DHW_Target_Temp", "56")
+        self.wait(lambda state: not state["busy"] and "Confirmed" in state["message"])
 
     def test_independent_tank_goal_and_cv_switch(self):
         for name, value in (("Operating_Mode_State", "3"), ("DHW_Temp", "54"),
@@ -253,7 +256,7 @@ class ControlTest(unittest.TestCase):
         self.command("restore 200")
         self.command("room sensors/test_room/temperature")
         self.room_temperature("20")
-        self.wait(lambda state: state["automatic"])
+        self.wait(lambda state: state["inputs_known"])
 
     def automatic_mode(self, mode):
         message = self.messages.get(timeout=3)
@@ -333,12 +336,91 @@ class ControlTest(unittest.TestCase):
         self.feedback("Powerful_Mode_Time", "3")
         self.wait(lambda state: not state["busy"] and "Confirmed" in state["message"])
 
+    def test_powerful_stop_all_durations_without_target_edit(self):
+        self.feedback("Defrosting_State", "0")
+        self.command("restore 210")
+        self.command("room sensors/test_room/temperature")
+        self.room_temperature("20.49")
+        self.wait(lambda state: state["inputs_known"])
+        for duration in ("1", "2", "3"):
+            self.room_temperature("20.49")
+            self.feedback("Powerful_Mode_Time", duration)
+            self.assert_no_commands()
+            self.room_temperature("20.5")
+            message = self.messages.get(timeout=3)
+            self.assertEqual((message.topic, message.payload, message.retain),
+                             ("panel_test/commands/SetPowerfulMode", b"0", False))
+            self.feedback("Powerful_Mode_Time", duration)
+            self.assertTrue(self.command()["busy"])
+            self.feedback("Powerful_Mode_Time", "0")
+            self.wait(lambda state: not state["busy"] and "Confirmed" in state["message"])
+            self.assert_no_commands()
+
+    def test_powerful_rules_are_independent(self):
+        self.feedback("Defrosting_State", "0")
+        self.command("restore 200")
+        self.command("room sensors/test_room/temperature")
+        self.room_temperature("19")
+        self.wait(lambda state: state["inputs_known"])
+        self.command("rules 0 1")
+        self.command("target 205")
+        self.assert_no_commands()
+        self.command("rules 1 0")
+        self.assert_no_commands()
+        self.command("target 210")
+        self.confirm_powerful()
+        self.room_temperature("20.5")
+        self.assert_no_commands()
+        self.command("rules 0 1")
+        message = self.messages.get(timeout=3)
+        self.assertEqual((message.topic, message.payload), ("panel_test/commands/SetPowerfulMode", b"0"))
+        self.feedback("Powerful_Mode_Time", "0")
+        self.wait(lambda state: not state["busy"] and "Confirmed" in state["message"])
+
+    def test_powerful_stop_one_tenth_below_target(self):
+        self.feedback("Defrosting_State", "0")
+        self.command("restore 210")
+        self.command("room sensors/test_room/temperature")
+        self.command("cutoff 1")
+        self.room_temperature("20.89")
+        self.feedback("Powerful_Mode_Time", "3")
+        self.assert_no_commands()
+        self.room_temperature("20.9")
+        message = self.messages.get(timeout=3)
+        self.assertEqual((message.topic, message.payload), ("panel_test/commands/SetPowerfulMode", b"0"))
+        self.feedback("Powerful_Mode_Time", "0")
+        self.wait(lambda state: not state["busy"] and "Confirmed" in state["message"])
+
+    def test_powerful_stop_guards_and_overlap(self):
+        self.feedback("Defrosting_State", "0")
+        self.command("restore 210")
+        self.command("room sensors/test_room/temperature")
+        self.command("cutoff 0")
+        self.feedback("Powerful_Mode_Time", "2")
+        self.assert_no_commands()
+        self.room_temperature("20.9")
+        self.assert_no_commands()
+        self.command("master 0")
+        self.room_temperature("21")
+        self.assert_no_commands()
+        self.feedback("Defrosting_State", "1")
+        self.command("master 1")
+        self.assert_no_commands()
+        self.feedback("Defrosting_State", "0")
+        message = self.messages.get(timeout=3)
+        self.assertEqual((message.topic, message.payload), ("panel_test/commands/SetPowerfulMode", b"0"))
+        self.feedback("Powerful_Mode_Time", "0")
+        self.wait(lambda state: not state["busy"])
+        self.command("cutoff 15")
+        self.command("target 225")
+        self.assert_no_commands()
+
     def test_powerful_only_on_changed_target_strictly_over_threshold(self):
         self.feedback("Defrosting_State", "0")
         self.command("restore 190")
         self.command("room sensors/test_room/temperature")
         self.room_temperature("19")
-        self.wait(lambda state: state["automatic"])
+        self.wait(lambda state: state["inputs_known"])
         self.command("target 200")
         self.assert_no_commands()
         self.room_temperature("18.9")
@@ -377,7 +459,7 @@ class ControlTest(unittest.TestCase):
     def test_automatic_mqtt_target_and_invalid_inputs(self):
         self.enable_room_control()
         self.command("listen sensors/test_room/target_temperature")
-        self.assertFalse(self.command()["automatic"])
+        self.assertFalse(self.command()["inputs_known"])
         self.room_temperature("21")
         self.assert_no_commands()  # No fallback to the saved target with a listen topic selected.
         self.client.publish("sensors/test_room/target_temperature", "20", qos=1).wait_for_publish(3)
@@ -386,11 +468,11 @@ class ControlTest(unittest.TestCase):
         self.automatic_mode(4)
         self.client.publish("sensors/test_room/target_temperature", "bad", qos=1).wait_for_publish(3)
         self.room_temperature("30")
-        self.assertFalse(self.command()["automatic"])
+        self.assertFalse(self.command()["inputs_known"])
         self.assert_no_commands()
         self.room_temperature("bad")
         self.client.publish("sensors/test_room/target_temperature", "20", qos=1).wait_for_publish(3)
-        self.wait(lambda state: not state["automatic"])
+        self.wait(lambda state: not state["inputs_known"])
         self.assert_no_commands()
 
     def test_room_change_waits_for_the_previous_command(self):
@@ -412,7 +494,6 @@ class ControlTest(unittest.TestCase):
                                       ("Operating_Mode_State", "1", "4")):
             self.feedback(topic, value)
             self.room_temperature("21")
-            self.assertFalse(self.command()["automatic"])
             self.assert_no_commands()
             self.room_temperature("20")
             self.feedback(topic, restored)
@@ -424,7 +505,7 @@ class ControlTest(unittest.TestCase):
             self.room_temperature(temperature)
             self.assert_no_commands()
         self.room_temperature("19")  # Cross below (already Heat + Tank), then above again.
-        self.wait(lambda state: state["automatic"])
+        self.wait(lambda state: state["inputs_known"])
         time.sleep(.15)
         self.room_temperature("21")
         self.automatic_mode(3)

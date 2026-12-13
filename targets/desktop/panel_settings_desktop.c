@@ -159,6 +159,15 @@ bool panel_settings_tank_save(const char *value) { return storage_save(value, "t
 bool panel_settings_powerful_load(char *value, size_t capacity) { return storage_load(value, capacity, "powerful_delta", ".boost"); }
 bool panel_settings_powerful_save(const char *value) { return storage_save(value, "powerful_delta", ".boost"); }
 
+bool panel_settings_powerful_stop_load(char *value, size_t capacity) { return storage_load(value, capacity, "powerful_stop", ".stop"); }
+bool panel_settings_powerful_stop_save(const char *value) { return storage_save(value, "powerful_stop", ".stop"); }
+
+bool panel_settings_powerful_start_on_load(char *value, size_t capacity) { return storage_load(value, capacity, "pwr_start_on", ".pstart"); }
+bool panel_settings_powerful_start_on_save(const char *value) { return storage_save(value, "pwr_start_on", ".pstart"); }
+
+bool panel_settings_powerful_stop_on_load(char *value, size_t capacity) { return storage_load(value, capacity, "pwr_stop_on", ".pstop"); }
+bool panel_settings_powerful_stop_on_save(const char *value) { return storage_save(value, "pwr_stop_on", ".pstop"); }
+
 bool panel_settings_network_ready(void) { return true; }
 
 typedef struct { char *body; size_t length, capacity; } response_t;

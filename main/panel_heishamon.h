@@ -142,6 +142,9 @@ bool panel_prevention_get(bool *enabled, bool *publish, bool seed);
 void panel_prevention_published(bool enabled);
 
 #define PANEL_POWERFUL_THRESHOLD_DEFAULT 10
+#define PANEL_POWERFUL_STOP_DEFAULT 5
+void panel_room_set_powerful_enabled(bool start, bool stop);
+void panel_room_set_powerful_stop(int tenths);
 void panel_room_set_powerful_threshold(int tenths);
 /* One explicit local edit for publication; incoming values never enqueue writes. */
 bool panel_target_take_publication(char *topic, size_t capacity, int *tenths);
@@ -152,6 +155,8 @@ typedef struct {
     uint64_t configuration_revision;
     /* Nonzero only for a qualifying target edit, never a room reading alone. */
     uint64_t powerful_edit;
+    int powerful_stop_tenths;
+    bool powerful_stop_enabled;
 } panel_room_control_input_t;
 /* Atomic, compact view of the same selected room and effective UI target. */
 void panel_room_control_input(panel_room_control_input_t *input);

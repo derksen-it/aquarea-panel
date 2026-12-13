@@ -41,11 +41,7 @@ static struct {
     int desired;
     uint64_t mqtt_generation, edited_ms;
 } curve_edit;
-static struct {
-    bool known, pending, failed;
-    int desired;
-    uint64_t mqtt_generation, edited_ms;
-} tank_edit;
+static bool tank_failed;
 
 /* Last evaluated demand only: feedback and repeated same-side readings must
  * never resend an automatic command, including after a confirmation timeout. */
@@ -58,6 +54,7 @@ static struct {
 /* Hold one qualifying edit while the normal CV request awaits feedback. */
 static struct {
     uint64_t seen, deadline, master_generation, mqtt_generation;
+    int stop_attempted_mode;
 } powerful;
 
 static void discard_powerful_edit(void)
@@ -66,6 +63,7 @@ static void discard_powerful_edit(void)
     panel_room_control_input(&input);
     powerful.seen = input.powerful_edit;
     powerful.deadline = 0;
+    powerful.stop_attempted_mode = 0;
 }
 
 /* Pump target and persistent UI goal are deliberately independent. */
@@ -204,12 +202,7 @@ static bool queue_request(panel_cv_action_t action, int value, const panel_hm_sn
         tank_control.attempted = false;
     }
     if (request.phase != CV_IDLE) return false;
-    if (action == PANEL_CV_TANK_TARGET && !owned) {
-        tank_edit.known = true;
-        tank_edit.pending = tank_edit.failed = false;
-        tank_edit.desired = value;
-        tank_edit.mqtt_generation = view->mqtt_generation;
-    }
+    if (action == PANEL_CV_TANK_TARGET && !owned) tank_failed = false;
     if (!force_publish && view->fields[field].value == value) {
         snprintf(request.message, sizeof(request.message), "Already set; no command sent");
         return true;
@@ -386,71 +379,27 @@ bool panel_control_adjust_curve(int step)
     return allowed;
 }
 
-static bool tank_active(const panel_hm_snapshot_t *view)
-{
-    return tank_edit.known && tank_edit.mqtt_generation == view->mqtt_generation &&
-        (tank_edit.pending || (request.phase != CV_IDLE && request.action == PANEL_CV_TANK_TARGET));
-}
-
-bool panel_control_adjust_tank(int step)
-{
-    if (step != -1 && step != 1) return false;
-    pthread_mutex_lock(&mutex);
-    panel_hm_snapshot_t view;
-    panel_heishamon_snapshot(panel_now_ms(), &view);
-    panel_tank_goal_t goal; panel_tank_goal_snapshot(&goal);
-    if (tank_control_enabled && goal.known) {
-        bool accepted = panel_tank_goal_set(goal.value + step);
-        pthread_mutex_unlock(&mutex); return accepted;
-    }
-    int base = tank_active(&view) ? tank_edit.desired : (int)view.fields[PANEL_HM_TANK_TARGET].value;
-    int next = base + step;
-    bool allowed = request.available && cv_supported(PANEL_CV_TANK_TARGET, PANEL_HM_TANK_TARGET, &view) &&
-        view.fields[PANEL_HM_TANK_TARGET].value == (int)view.fields[PANEL_HM_TANK_TARGET].value &&
-        next >= PANEL_TANK_TARGET_MIN && next <= PANEL_TANK_TARGET_MAX;
-    if (allowed) {
-        tank_edit.known = true;
-        tank_edit.failed = false;
-        tank_edit.desired = next;
-        tank_edit.mqtt_generation = view.mqtt_generation;
-        tank_edit.edited_ms = panel_now_ms();
-        tank_edit.pending = true;
-        if (!function_change.active && request.phase == CV_IDLE && !curve_edit.pending) {
-            allowed = queue_request(PANEL_CV_TANK_TARGET, next, &view, false, false);
-            tank_edit.pending = !allowed;
-        }
-    }
-    pthread_mutex_unlock(&mutex);
-    return allowed;
-}
-
 void panel_control_snapshot(panel_cv_command_snapshot_t *snapshot)
 {
     pthread_mutex_lock(&mutex);
     snapshot->available = request.available;
     snapshot->tank_control = tank_control_enabled;
     snapshot->tank_heating = tank_control.initialized && tank_control.heating;
-    snapshot->busy = request.phase != CV_IDLE || curve_edit.pending || tank_edit.pending || function_change.active;
+    snapshot->busy = request.phase != CV_IDLE || curve_edit.pending || function_change.active;
     snapshot->cv_busy = function_change.active || curve_edit.pending ||
         (request.phase != CV_IDLE && !request.owned);
     strcpy(snapshot->message, request.message);
     panel_hm_snapshot_t view;
-    panel_room_control_input_t input;
     panel_heishamon_snapshot(panel_now_ms(), &view);
-    panel_room_control_input(&input);
-    snapshot->room_control = request.available && panel_master_can_heat() && room_ready(&view, &input);
     int pending_goal; uint64_t pending_version;
-    snapshot->tank_pending = tank_active(&view) ||
-        (request.phase != CV_IDLE && request.action == PANEL_CV_TANK_TARGET) ||
+    snapshot->tank_pending = (request.phase != CV_IDLE && request.action == PANEL_CV_TANK_TARGET) ||
         (!tank_control_enabled && panel_tank_goal_publication(&pending_goal, &pending_version));
-    snapshot->tank_failed = tank_edit.failed;
+    snapshot->tank_failed = tank_failed;
     panel_tank_goal_t goal; panel_tank_goal_snapshot(&goal);
     snapshot->functions_known = view.fields[PANEL_HM_MODE].known && view.fields[PANEL_HM_POWER_STATE].known;
     snapshot->cv_on = snapshot->functions_known && view.fields[PANEL_HM_POWER_STATE].value == 1 &&
         (view.fields[PANEL_HM_MODE].value == 0 || view.fields[PANEL_HM_MODE].value == 4);
     snapshot->tank_on = panel_tank_on(&view);
-    snapshot->function_busy = function_change.active;
-    snapshot->tank_target_known = true;
     snapshot->tank_target = goal.known ? goal.value : PANEL_TANK_TARGET_DEFAULT;
     snapshot->curve_pending = curve_active(&view);
     snapshot->curve_target = snapshot->curve_pending ? curve_edit.desired : (int)view.curve_correction.value;
@@ -507,7 +456,7 @@ void panel_control_broker_stopped(void)
     discard_powerful_edit();
     room_power_off_owned = false;
     memset(&curve_edit, 0, sizeof(curve_edit));
-    memset(&tank_edit, 0, sizeof(tank_edit));
+    tank_failed = false;
     function_change.active = false;
     if (request.phase != CV_IDLE)
         snprintf(request.message, sizeof(request.message), "Request cancelled; broker stopped");
@@ -532,22 +481,6 @@ static void prepare_curve_request(const panel_hm_snapshot_t *view)
         curve_edit.pending = false;
 }
 
-static void prepare_tank_request(const panel_hm_snapshot_t *view)
-{
-    if (!tank_edit.pending || function_change.active) return;
-    if (tank_edit.mqtt_generation != view->mqtt_generation ||
-        !cv_supported(PANEL_CV_TANK_TARGET, PANEL_HM_TANK_TARGET, view)) {
-        tank_edit.pending = tank_edit.known = false;
-        tank_edit.failed = true;
-        return;
-    }
-    if (panel_now_ms() - tank_edit.edited_ms < CURVE_SETTLE_MS ||
-        (request.phase != CV_IDLE && request.action != PANEL_CV_TANK_TARGET)) return;
-    request.phase = CV_IDLE;
-    if (queue_request(PANEL_CV_TANK_TARGET, tank_edit.desired, view, true, false))
-        tank_edit.pending = false;
-}
-
 static void prepare_goal_change(void)
 {
     panel_tank_goal_t goal; panel_tank_goal_snapshot(&goal);
@@ -570,7 +503,7 @@ static void prepare_tank_control(const panel_hm_snapshot_t *view)
     panel_master_snapshot_t master; panel_master_snapshot(&master);
     if (!goal.known) return;
     if (!tank_control_enabled) {
-        if (function_change.active || request.phase != CV_IDLE || tank_edit.pending || curve_edit.pending ||
+        if (function_change.active || request.phase != CV_IDLE || curve_edit.pending ||
             !master.master || !panel_tank_write_allowed(view)) return;
         if (restore_goal || last_goal_revision != goal.revision) {
             if (queue_request(PANEL_CV_TANK_TARGET, goal.value, view, false, true)) {
@@ -617,7 +550,7 @@ static void prepare_tank_control(const panel_hm_snapshot_t *view)
         panel_now_ms() - goal_edited_ms >= CURVE_SETTLE_MS)) {
         panel_master_cancel_cv(); request.phase = CV_IDLE; tank_control.attempted = false;
     }
-    if (function_change.active || request.phase != CV_IDLE || tank_edit.pending || curve_edit.pending) return;
+    if (function_change.active || request.phase != CV_IDLE || curve_edit.pending) return;
     if (failed_tank.known && failed_tank.target == target &&
         failed_tank.mqtt_generation == view->mqtt_generation && failed_tank.master_generation == master.generation &&
         failed_tank.goal_revision == goal.revision) return;
@@ -633,13 +566,33 @@ static void prepare_powerful(const panel_hm_snapshot_t *view)
 {
     panel_room_control_input_t input;
     panel_room_control_input(&input);
+    panel_master_snapshot_t master;
+    panel_master_snapshot(&master);
+    bool at_stop = panel_powerful_at_stop(&input);
+    bool can_stop = at_stop && master.master && panel_powerful_ready(view, true);
+    if (!can_stop ||
+        powerful.mqtt_generation != view->mqtt_generation || powerful.master_generation != master.generation)
+        powerful.stop_attempted_mode = 0;
+    if (at_stop) {
+        /* Stop takes priority when the configured thresholds overlap. */
+        powerful.seen = input.powerful_edit;
+        powerful.deadline = 0;
+        if (!can_stop || function_change.active ||
+            request.phase != CV_IDLE || curve_edit.pending) return;
+        int mode = (int)view->fields[PANEL_HM_POWERFUL].value;
+        if (mode != powerful.stop_attempted_mode &&
+            queue_request(PANEL_CV_POWERFUL, 0, view, false, true)) {
+            powerful.stop_attempted_mode = mode;
+            powerful.master_generation = master.generation;
+            powerful.mqtt_generation = view->mqtt_generation;
+        }
+        return;
+    }
     if (!input.powerful_edit) {
         powerful.deadline = 0;
         return;
     }
     if (input.powerful_edit == powerful.seen && !powerful.deadline) return;
-    panel_master_snapshot_t master;
-    panel_master_snapshot(&master);
     uint64_t now = panel_now_ms();
     if (input.powerful_edit != powerful.seen) {
         powerful.seen = input.powerful_edit;
@@ -651,11 +604,11 @@ static void prepare_powerful(const panel_hm_snapshot_t *view)
     if (cv_manual_paused || !master.master || master.generation != powerful.master_generation ||
         !room_ready(view, &input) ||
         view->mqtt_generation != powerful.mqtt_generation || now >= powerful.deadline ||
-        (!panel_powerful_ready(view) && !enabling)) {
+        (!panel_powerful_ready(view, false) && !enabling)) {
         powerful.deadline = 0;
         return;
     }
-    if (function_change.active || request.phase != CV_IDLE || curve_edit.pending || tank_edit.pending) return;
+    if (function_change.active || request.phase != CV_IDLE || curve_edit.pending) return;
     powerful.deadline = 0;
     queue_request(PANEL_CV_POWERFUL, 3, view, false, true);
 }
@@ -705,7 +658,9 @@ void panel_control_broker_tick(void)
     if (request.phase != CV_IDLE && request.owned && request.action == PANEL_CV_POWERFUL) {
         panel_room_control_input_t room;
         panel_room_control_input(&room);
-        if (room.powerful_edit != powerful.seen) {
+        bool superseded = request.value == 0 ? !panel_powerful_at_stop(&room) :
+            room.powerful_edit != powerful.seen || panel_powerful_at_stop(&room);
+        if (superseded && view.fields[PANEL_HM_POWERFUL].value != request.value) {
             panel_master_cancel_cv();
             request.phase = CV_IDLE;
             snprintf(request.message, sizeof(request.message), "Powerful request superseded");
@@ -713,7 +668,7 @@ void panel_control_broker_tick(void)
     }
     prepare_goal_change();
     prepare_function_change(&view);
-    prepare_curve_request(&view); prepare_tank_request(&view);
+    prepare_curve_request(&view);
     if (!function_change.active && (request.phase == CV_IDLE ||
         (request.owned && request.action == PANEL_CV_TANK_TARGET) ||
         (request.action == PANEL_CV_ROOM_TARGET && panel_internal_thermostat(&view))))
@@ -755,7 +710,7 @@ void panel_control_broker_tick(void)
     if (cancel_reason || panel_now_ms() >= request.deadline) {
         if (!cancel_reason) remember_tank_failure();
         else if (request.owned && request.action == PANEL_CV_TANK_TARGET) tank_control.attempted = false;
-        if (request.action == PANEL_CV_TANK_TARGET) tank_edit.failed = true;
+        if (request.action == PANEL_CV_TANK_TARGET) tank_failed = true;
         if (request.owned) panel_master_cancel_cv();
         if (request.function_command) function_change.active = false;
         request.phase = CV_IDLE;
@@ -770,7 +725,7 @@ void panel_control_broker_tick(void)
         if (feedback > request.revision && matches) {
             if (request.owned) panel_master_cancel_cv();
             if (request.owned && request.action == PANEL_CV_TANK_TARGET) failed_tank.known = false;
-            if (request.action == PANEL_CV_TANK_TARGET) tank_edit.failed = false;
+            if (request.action == PANEL_CV_TANK_TARGET) tank_failed = false;
             if (request.function_command) {
                 function_change.source_mode = (int)view.fields[PANEL_HM_MODE].value;
                 function_change.source_power = (int)view.fields[PANEL_HM_POWER_STATE].value;
@@ -793,7 +748,7 @@ void panel_control_broker_tick(void)
             remember_tank_failure();
             if (request.function_command) function_change.active = false;
             request.phase = CV_IDLE;
-            if (request.action == PANEL_CV_TANK_TARGET) tank_edit.failed = true;
+            if (request.action == PANEL_CV_TANK_TARGET) tank_failed = true;
             snprintf(request.message, sizeof(request.message), "Request unconfirmed; check pump status");
         }
     }

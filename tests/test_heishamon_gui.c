@@ -312,6 +312,22 @@ int main(int argc, char **argv)
     assert_back_position(overlay, size);
     assert(!find_text(overlay, "Prevent unnecessary tank heating"));
     assert(find_text(overlay, "Powerful (90 min)") && find_text(overlay, "1.0 °C"));
+    lv_obj_t *stop_row = lv_obj_get_parent(find_text(overlay, "Powerful off"));
+    assert(find_text(stop_row, "0.5 °C"));
+    tap_button(pointer, lv_obj_get_parent(find_text(stop_row, "-")));
+    assert(find_text(stop_row, "0.4 °C"));
+    tap_button(pointer, lv_obj_get_parent(find_text(stop_row, "+")));
+    assert(find_text(stop_row, "0.5 °C"));
+    tap_button(pointer, lv_obj_get_parent(find_text(stop_row, "+")));
+    assert(find_text(stop_row, "0.6 °C"));
+    lv_obj_t *start_row = lv_obj_get_parent(find_text(overlay, "Powerful (90 min)"));
+    assert(find_text(start_row, "On") && find_text(stop_row, "On"));
+    tap_button(pointer, lv_obj_get_parent(find_text(start_row, "On")));
+    assert(find_text(start_row, "Off") && find_text(stop_row, "On"));
+    tap_button(pointer, lv_obj_get_parent(find_text(stop_row, "On")));
+    assert(find_text(start_row, "Off") && find_text(stop_row, "Off"));
+    tap_button(pointer, lv_obj_get_parent(find_text(start_row, "Off")));
+    assert(find_text(start_row, "On") && find_text(stop_row, "Off"));
     tap_button(pointer, lv_obj_get_parent(find_text(overlay, "+")));
     assert(find_text(overlay, "1.5 °C"));
     tap_button(pointer, lv_obj_get_parent(find_text(overlay, "-")));
@@ -362,7 +378,8 @@ int main(int argc, char **argv)
     }
     panel_settings_init(); // Simulate reading the persisted address at startup.
     panel_settings_snapshot(&settings);
-    assert(settings.powerful_threshold_tenths == 15);
+    assert(settings.powerful_threshold_tenths == 15 && settings.powerful_stop_tenths == 6);
+    assert(settings.powerful_start_enabled && !settings.powerful_stop_enabled);
     assert(!strcmp(settings.host, "heishamon.local"));
     panel_control_snapshot(&saved_control);
     assert(saved_control.tank_control);
@@ -660,7 +677,7 @@ int main(int argc, char **argv)
     assert(!lv_obj_has_state(home_power, LV_STATE_DISABLED));
     tap_button(pointer, home_power);
     panel_cv_command_snapshot_t home_request; panel_control_snapshot(&home_request);
-    assert(home_request.function_busy && home_request.tank_on && lv_obj_get_child_count(screen) == child_count);
+    assert(home_request.cv_busy && home_request.tank_on && lv_obj_get_child_count(screen) == child_count);
     panel_control_broker_stopped(); panel_control_broker_tick();
     click_text(screen, "TANK");
     lv_obj_t *tank_page = lv_obj_get_child(screen, lv_obj_get_child_count(screen) - 1);
@@ -695,7 +712,7 @@ int main(int argc, char **argv)
     assert(find_text(tank_page, "Waiting for the reheat threshold"));
     tap_button(pointer, tank_power);
     panel_cv_command_snapshot_t tank_request; panel_control_snapshot(&tank_request);
-    assert(tank_request.function_busy && tank_request.tank_on); // No optimistic pump state.
+    assert(tank_request.cv_busy && tank_request.tank_on); // No optimistic pump state.
     panel_control_broker_stopped();
     tap_button(pointer, lv_obj_get_parent(find_text(tank_page, "Back")));
     assert(!find_text(screen, "Tank control"));

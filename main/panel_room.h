@@ -33,14 +33,22 @@ static inline int panel_room_setpoint(const panel_hm_snapshot_t *view, const pan
     return panel_room_setpoint_valid(target) ? target : 0;
 }
 
+/* Use the exact panel target, independently of the rounded Panasonic setpoint. */
+static inline bool panel_powerful_at_stop(const panel_room_control_input_t *room)
+{
+    if (!room->powerful_stop_enabled || !room->temperature.known || !room->target.known) return false;
+    int boundary = (int)lroundf(room->target.value * 10) - room->powerful_stop_tenths;
+    return room->temperature.value >= boundary / 10.0f;
+}
+
 /* Automatic Powerful is meaningful only while space heating is enabled. */
-static inline bool panel_powerful_ready(const panel_hm_snapshot_t *view)
+static inline bool panel_powerful_ready(const panel_hm_snapshot_t *view, bool stop)
 {
     const panel_hm_reading_t *f = view->fields;
     return view->mqtt_status == PANEL_HM_LIVE &&
         f[PANEL_HM_POWER_STATE].known && f[PANEL_HM_POWER_STATE].value == 1 &&
         f[PANEL_HM_MODE].known && (f[PANEL_HM_MODE].value == 0 || f[PANEL_HM_MODE].value == 4) &&
-        f[PANEL_HM_POWERFUL].known && f[PANEL_HM_POWERFUL].value != 3 &&
+        f[PANEL_HM_POWERFUL].known && (stop ? f[PANEL_HM_POWERFUL].value > 0 : f[PANEL_HM_POWERFUL].value != 3) &&
         f[PANEL_HM_DEFROST].known && f[PANEL_HM_DEFROST].value == 0 &&
         (!view->error_known || !strcmp(view->error, "No error"));
 }

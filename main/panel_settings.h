@@ -7,7 +7,8 @@
 typedef struct {
     char host[PANEL_SETTINGS_HOST_MAX + 1];
     char status[128];
-    int powerful_threshold_tenths;
+    int powerful_threshold_tenths, powerful_stop_tenths;
+    bool powerful_start_enabled, powerful_stop_enabled;
     bool mqtt_external;
     char mqtt_address[PANEL_SETTINGS_HOST_MAX + 1];
     unsigned mqtt_revision;
@@ -40,8 +41,11 @@ bool panel_settings_save_room_sensor(const char *topic);
 bool panel_settings_save_room_target(int tenths);
 
 /* Strict threshold in tenths of a degree, adjustable in 0.5 °C steps. */
+#define PANEL_POWERFUL_STOP_STEP 1
 #define PANEL_POWERFUL_THRESHOLD_MAX (PANEL_ROOM_TARGET_MAX - PANEL_ROOM_TARGET_MIN)
 bool panel_settings_save_powerful_threshold(int tenths);
+bool panel_settings_save_powerful_stop(int tenths);
+bool panel_settings_save_powerful_enabled(bool stop, bool enabled);
 
 /* Empty selects the shared panel setpoint instead of an external sensor topic. */
 bool panel_settings_save_target_topic(const char *topic);

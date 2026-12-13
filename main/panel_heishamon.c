@@ -14,6 +14,8 @@ static struct { bool configured, enabled, pending, synced; } prevention;
 static int shared_target_tenths;
 static bool shared_target_received;
 static int powerful_threshold = PANEL_POWERFUL_THRESHOLD_DEFAULT;
+static bool powerful_start_enabled = true, powerful_stop_enabled = true;
+static int powerful_stop = PANEL_POWERFUL_STOP_DEFAULT;
 static struct { panel_tank_goal_t value; bool publish, dirty, published_this_session; } tank_goal;
 static pthread_mutex_t mutex = PTHREAD_MUTEX_INITIALIZER;
 static char prefix[PANEL_HEISHAMON_PREFIX_MAX + 1] = PANEL_HEISHAMON_DEFAULT_PREFIX;
@@ -154,6 +156,22 @@ static struct {
     int tenths;
 } target_publication;
 
+void panel_room_set_powerful_enabled(bool start, bool stop)
+{
+    pthread_mutex_lock(&mutex);
+    powerful_start_enabled = start;
+    powerful_stop_enabled = stop;
+    if (!start) powerful_edit = 0;
+    pthread_mutex_unlock(&mutex);
+}
+
+void panel_room_set_powerful_stop(int tenths)
+{
+    pthread_mutex_lock(&mutex);
+    powerful_stop = tenths;
+    pthread_mutex_unlock(&mutex);
+}
+
 void panel_room_set_powerful_threshold(int tenths)
 {
     pthread_mutex_lock(&mutex);
@@ -174,7 +192,7 @@ static bool exceeds_powerful_threshold(panel_hm_reading_t target)
 static void target_changed(panel_hm_reading_t target, bool live_edit)
 {
     ++room_control_revision;
-    powerful_edit = live_edit && exceeds_powerful_threshold(target) ? room_control_revision : 0;
+    powerful_edit = powerful_start_enabled && live_edit && exceeds_powerful_threshold(target) ? room_control_revision : 0;
 }
 
 static bool external_topic_valid(const char *topic, const char *root, const char *suffix)
@@ -200,21 +218,21 @@ bool panel_target_topic_valid(const char *topic)
     return external_topic_valid(topic, "sensors/", "/target_temperature");
 }
 
-static bool external_select(panel_room_snapshot_t *model, const char *topic, bool target)
+static bool external_select(panel_room_snapshot_t *source, const char *topic, bool target)
 {
     if (!topic || (*topic && !(target ? panel_target_topic_valid(topic) : panel_room_topic_valid(topic)))) return false;
     pthread_mutex_lock(&mutex);
-    if (strcmp(model->selected, topic)) {
+    if (strcmp(source->selected, topic)) {
         if (target) target_publication.pending = false;
         powerful_edit = 0;
         ++room_control_revision;
-        strcpy(model->selected, topic);
-        memset(&model->temperature, 0, sizeof(model->temperature));
-        for (size_t i = 0; i < model->count; ++i)
-            if (!strcmp(model->sensors[i].topic, topic)) model->temperature = model->sensors[i].temperature;
+        strcpy(source->selected, topic);
+        memset(&source->temperature, 0, sizeof(source->temperature));
+        for (size_t i = 0; i < source->count; ++i)
+            if (!strcmp(source->sensors[i].topic, topic)) source->temperature = source->sensors[i].temperature;
         if (target) {
-            shared_target_received = model->temperature.known;
-            shared_target_tenths = model->temperature.known ? (int)lroundf(model->temperature.value * 10) : 0;
+            shared_target_received = source->temperature.known;
+            shared_target_tenths = source->temperature.known ? (int)lroundf(source->temperature.value * 10) : 0;
         }
     }
     pthread_mutex_unlock(&mutex);
@@ -224,7 +242,7 @@ static bool external_select(panel_room_snapshot_t *model, const char *topic, boo
 bool panel_room_select(const char *topic) { return external_select(&room_model, topic, false); }
 bool panel_target_select(const char *topic) { return external_select(&target_model, topic, true); }
 
-static bool external_receive_locked(panel_room_snapshot_t *model, const char *topic,
+static bool external_receive_locked(panel_room_snapshot_t *source, const char *topic,
                                     const void *payload, size_t length, uint64_t now, bool target, bool replay)
 {
     if (!(target ? panel_target_topic_valid(topic) : panel_room_topic_valid(topic))) return false;
@@ -240,36 +258,36 @@ static bool external_receive_locked(panel_room_snapshot_t *model, const char *to
         }
     }
     panel_hm_reading_t reading = {.known = valid, .value = value, .updated_ms = now};
-    if (!strcmp(model->selected, topic)) {
+    if (!strcmp(source->selected, topic)) {
         if (target && replay && !valid && shared_target_tenths) return true;
         if (target && valid) shared_target_received = true;
         if (target) target_publication.pending = false;
-        if (target && (model->temperature.known != valid ||
-            (valid && model->temperature.value != value)))
-            target_changed(reading, model->temperature.known && !replay);
-        model->temperature = reading;
+        if (target && (source->temperature.known != valid ||
+            (valid && source->temperature.value != value)))
+            target_changed(reading, source->temperature.known && !replay);
+        source->temperature = reading;
         if (target && valid) shared_target_tenths = (int)lroundf(value * 10);
         if (!target && powerful_edit &&
             !exceeds_powerful_threshold(*target_model.selected ? target_model.temperature : local_room_target))
             powerful_edit = 0;
     }
     size_t index = 0;
-    while (index < model->count && strcmp(model->sensors[index].topic, topic)) ++index;
+    while (index < source->count && strcmp(source->sensors[index].topic, topic)) ++index;
     /* Invalid new publications do not fill the discovery list. */
-    if (index == model->count) {
-        if (!valid || model->count == PANEL_ROOM_SENSOR_MAX) return true;
-        strcpy(model->sensors[index].topic, topic);
-        ++model->count;
+    if (index == source->count) {
+        if (!valid || source->count == PANEL_ROOM_SENSOR_MAX) return true;
+        strcpy(source->sensors[index].topic, topic);
+        ++source->count;
     }
-    model->sensors[index].temperature = reading;
+    source->sensors[index].temperature = reading;
     return true;
 }
 
-static void external_snapshot(const panel_room_snapshot_t *model, panel_room_snapshot_t *snapshot)
+static void external_snapshot(const panel_room_snapshot_t *source, panel_room_snapshot_t *snapshot)
 {
     if (!snapshot) return;
     pthread_mutex_lock(&mutex);
-    *snapshot = *model;
+    *snapshot = *source;
     pthread_mutex_unlock(&mutex);
 }
 
@@ -397,6 +415,8 @@ void panel_room_control_input(panel_room_control_input_t *input)
     input->target = *target_model.selected ? target_model.temperature : local_room_target;
     input->configuration_revision = room_control_revision;
     input->powerful_edit = powerful_edit;
+    input->powerful_stop_tenths = powerful_stop;
+    input->powerful_stop_enabled = powerful_stop_enabled;
     pthread_mutex_unlock(&mutex);
 }
 

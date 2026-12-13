@@ -63,8 +63,8 @@ static panel_cv_command_snapshot_t state(void) {
     panel_cv_command_snapshot_t snapshot; panel_control_snapshot(&snapshot); return snapshot;
 }
 static void drain_function(void) {
-    for (int i=0; i<10 && state().function_busy; ++i) { if (sends>confirmed) confirm(); else tick(); }
-    assert(!state().function_busy);
+    for (int i=0; i<10 && state().cv_busy; ++i) { if (sends>confirmed) confirm(); else tick(); }
+    assert(!state().cv_busy);
 }
 static void function_case(const char *name) {
     bool tank = strstr(name,"tank") != NULL, on = strstr(name,"_on_") != NULL || !strcmp(name + strlen(name) - 3,"_on");

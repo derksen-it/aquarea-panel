@@ -60,6 +60,15 @@ bool panel_settings_tank_save(const char *value) { return storage_save(value, "t
 bool panel_settings_powerful_load(char *value, size_t capacity) { return storage_load(value, capacity, "powerful_delta"); }
 bool panel_settings_powerful_save(const char *value) { return storage_save(value, "powerful_delta"); }
 
+bool panel_settings_powerful_stop_load(char *value, size_t capacity) { return storage_load(value, capacity, "powerful_stop"); }
+bool panel_settings_powerful_stop_save(const char *value) { return storage_save(value, "powerful_stop"); }
+
+bool panel_settings_powerful_start_on_load(char *value, size_t capacity) { return storage_load(value, capacity, "pwr_start_on"); }
+bool panel_settings_powerful_start_on_save(const char *value) { return storage_save(value, "pwr_start_on"); }
+
+bool panel_settings_powerful_stop_on_load(char *value, size_t capacity) { return storage_load(value, capacity, "pwr_stop_on"); }
+bool panel_settings_powerful_stop_on_save(const char *value) { return storage_save(value, "pwr_stop_on"); }
+
 bool panel_settings_network_ready(void) { return panel_wifi_state() == PANEL_WIFI_CONNECTED; }
 
 int panel_settings_http_get(const char *host, const char *path, char *body, size_t capacity)

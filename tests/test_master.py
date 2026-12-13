@@ -28,9 +28,10 @@ bool panel_mqtt_publish(const char *topic, const char *payload) {
 static int reported_mode = 3, sensor = 0;
 static float measured = 20.4f;
 static uint64_t powerful_edit;
+static int powerful_mode;
 void panel_room_control_input(panel_room_control_input_t *input) {
     *input = (panel_room_control_input_t){
-        .powerful_edit = powerful_edit,
+        .powerful_edit = powerful_edit, .powerful_stop_tenths = 5, .powerful_stop_enabled = true,
         .temperature = {.known = true, .value = measured},
         .target = {.known = true, .value = 20.5f}
     };
@@ -68,6 +69,7 @@ void panel_heishamon_snapshot(uint64_t now, panel_hm_snapshot_t *state) {
     state->fields[PANEL_HM_POWER_STATE].value = reported_power;
     state->fields[PANEL_HM_TANK_TARGET].known = true;
     state->fields[PANEL_HM_POWERFUL].known = true;
+    state->fields[PANEL_HM_POWERFUL].value = powerful_mode;
     state->fields[PANEL_HM_DEFROST].known = true;
     state->fields[PANEL_HM_DEFROST].value = defrost;
 }
@@ -188,6 +190,17 @@ int main(int argc, char **argv) {
     defrost = false;
     assert(panel_master_queue_cv(expected_command, "3", now_ms+15000, session));
     panel_master_tick("fixture", 1883); assert(sends == 5);
+    expected_payload = "0";
+    powerful_edit = 0;
+    measured = 20;
+    assert(!panel_master_queue_cv(expected_command, "0", now_ms+15000, session));
+    powerful_mode = 1;
+    assert(panel_master_queue_cv(expected_command, "0", now_ms+15000, session));
+    measured = 19.99f;
+    panel_master_tick("fixture", 1883); assert(sends == 5);
+    measured = 20;
+    assert(panel_master_queue_cv(expected_command, "0", now_ms+15000, session));
+    panel_master_tick("fixture", 1883); assert(sends == 6);
     uint64_t generation = state.generation;
     panel_master_stop();
     char own[48]; snprintf(own, sizeof(own), "online %s", state.self);

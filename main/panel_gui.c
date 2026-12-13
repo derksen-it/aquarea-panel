@@ -35,7 +35,8 @@ static lv_obj_t *metric_values[3], *connection_label[2], *connection_dot[2], *fa
 static lv_obj_t *compressor_label, *power_label;
 static lv_obj_t *settings_host, *settings_message, *settings_keyboard, *settings_sensor, *settings_target;
 static lv_obj_t *tank_control_buttons[2];
-static lv_obj_t *powerful_threshold_value;
+static lv_obj_t *powerful_toggle[2];
+static lv_obj_t *powerful_threshold_value, *powerful_stop_value;
 static char displayed_host[PANEL_SETTINGS_HOST_MAX + 1];
 static bool tank_control_save_failed;
 static bool settings_closing, mqtt_closing;
@@ -440,7 +441,7 @@ static void close_settings(lv_event_t *event)
         settings_closing = mqtt_closing = true;
         lv_obj_delete(settings_overlay);
         settings_overlay = NULL;
-        settings_host = settings_message = settings_keyboard = settings_sensor = settings_target = powerful_threshold_value = NULL;
+        settings_host = settings_message = settings_keyboard = settings_sensor = settings_target = powerful_threshold_value = powerful_stop_value = NULL;
         mqtt_overlay = mqtt_mode = mqtt_address = mqtt_address_label = NULL;
         mqtt_message = mqtt_keyboard = mqtt_description = NULL;
         settings_closing = mqtt_closing = false;
@@ -708,11 +709,40 @@ static void open_mqtt_settings(lv_event_t *event)
     refresh(NULL);
 }
 
-static void display_powerful_threshold(int tenths)
+static void set_text(lv_obj_t *object, const char *text)
+{
+    if (strcmp(lv_label_get_text(object), text)) lv_label_set_text(object, text);
+}
+
+static void display_powerful_threshold(lv_obj_t *value, int tenths)
 {
     char text[24];
     snprintf(text, sizeof(text), "%d.%d °C", tenths / 10, tenths % 10);
-    lv_label_set_text(powerful_threshold_value, text);
+    set_text(value, text);
+}
+
+static void display_powerful_toggle(bool stop, bool enabled)
+{
+    lv_obj_t *text = powerful_toggle[stop];
+    const char *name = enabled ? "On" : "Off";
+    if (!strcmp(lv_label_get_text(text), name)) return;
+    lv_label_set_text(text, name);
+    lv_obj_set_style_text_color(text, lv_color_hex(enabled ? BG : TEXT), 0);
+    lv_obj_set_style_bg_color(lv_obj_get_parent(text), lv_color_hex(enabled ? WATER : BORDER), 0);
+}
+
+static void toggle_powerful(lv_event_t *event)
+{
+    hide_keyboard(NULL);
+    bool stop = (intptr_t)lv_event_get_user_data(event) != 0;
+    panel_settings_snapshot_t settings;
+    panel_settings_snapshot(&settings);
+    bool enabled = !(stop ? settings.powerful_stop_enabled : settings.powerful_start_enabled);
+    if (!panel_settings_save_powerful_enabled(stop, enabled)) {
+        show_settings_error("Cannot save Powerful setting");
+        return;
+    }
+    display_powerful_toggle(stop, enabled);
 }
 
 static void adjust_powerful_threshold(lv_event_t *event)
@@ -720,14 +750,18 @@ static void adjust_powerful_threshold(lv_event_t *event)
     hide_keyboard(NULL);
     panel_settings_snapshot_t settings;
     panel_settings_snapshot(&settings);
-    int next = settings.powerful_threshold_tenths + (int)(intptr_t)lv_event_get_user_data(event);
+    int button = (int)(intptr_t)lv_event_get_user_data(event);
+    bool stop = button >= 2;
+    int current = stop ? settings.powerful_stop_tenths : settings.powerful_threshold_tenths;
+    int step = stop ? PANEL_POWERFUL_STOP_STEP : PANEL_ROOM_TARGET_STEP;
+    int next = current + ((button & 1) ? step : -step);
     if (next < 0 || next > PANEL_POWERFUL_THRESHOLD_MAX) return;
-    if (!panel_settings_save_powerful_threshold(next)) {
+    if (!(stop ? panel_settings_save_powerful_stop(next) : panel_settings_save_powerful_threshold(next))) {
         show_settings_error("Cannot save Powerful threshold");
         return;
     }
     host_changed(NULL);
-    display_powerful_threshold(next);
+    display_powerful_threshold(stop ? powerful_stop_value : powerful_threshold_value, next);
 }
 
 static void open_settings(lv_event_t *event)
@@ -746,7 +780,7 @@ static void open_settings(lv_event_t *event)
     label(settings_overlay, "HeishaMon IP / hostname", 32, 112, body_font(), WATER);
     settings_host = lv_textarea_create(settings_overlay);
     lv_obj_set_pos(settings_host, px(32), px(154));
-    lv_obj_set_size(settings_host, px(656), px(64));
+    lv_obj_set_size(settings_host, px(430), px(64));
     lv_textarea_set_one_line(settings_host, true);
     lv_textarea_set_max_length(settings_host, PANEL_SETTINGS_HOST_MAX);
     lv_textarea_set_placeholder_text(settings_host, "e.g. heishamon.local");
@@ -765,17 +799,19 @@ static void open_settings(lv_event_t *event)
     lv_obj_add_event_cb(settings_host, host_changed, LV_EVENT_VALUE_CHANGED, NULL);
     lv_obj_add_event_cb(settings_host, host_finished, LV_EVENT_DEFOCUSED, NULL);
     lv_obj_add_event_cb(settings_host, host_finished, LV_EVENT_READY, NULL);
-    lv_obj_t *reload = box(settings_overlay, 32, 238, 208, 58, BORDER, 14);
+    lv_obj_t *reload = box(settings_overlay, 478, 154, 210, 64, BORDER, 14);
+    lv_obj_update_layout(settings_host);
+    lv_obj_set_height(reload, lv_obj_get_height(settings_host));
     lv_obj_add_flag(reload, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_add_event_cb(reload, reload_settings, LV_EVENT_CLICKED, NULL);
     lv_obj_t *reload_text = label(reload, "Reload readings", 0, 0, body_font(), TEXT);
     lv_obj_center(reload_text);
-    box(settings_overlay, 32, 310, 656, 1, BORDER, 0);
-    box(settings_overlay, 32, 548, 656, 1, BORDER, 0);
+    box(settings_overlay, 32, 238, 656, 1, BORDER, 0);
+    box(settings_overlay, 32, 476, 656, 1, BORDER, 0);
     back_button(settings_overlay, leave_settings);
-    label(settings_overlay, "Room temperature sensor", 32, 326, body_font(), WATER);
+    label(settings_overlay, "Room temperature sensor", 32, 254, body_font(), WATER);
     settings_sensor = lv_dropdown_create(settings_overlay);
-    lv_obj_set_pos(settings_sensor, px(32), px(368));
+    lv_obj_set_pos(settings_sensor, px(32), px(296));
     lv_obj_set_size(settings_sensor, px(656), px(56));
     lv_obj_set_style_text_font(settings_sensor, small_font(), 0);
     lv_obj_set_style_text_color(settings_sensor, lv_color_hex(TEXT), 0);
@@ -790,9 +826,9 @@ static void open_settings(lv_event_t *event)
     lv_obj_add_event_cb(settings_sensor, hide_keyboard, LV_EVENT_CLICKED, NULL);
     sensor_option_count = 0;
     refresh_sensor_options();
-    label(settings_overlay, "Room target topic", 32, 436, body_font(), WATER);
+    label(settings_overlay, "Room target topic", 32, 364, body_font(), WATER);
     settings_target = lv_dropdown_create(settings_overlay);
-    lv_obj_set_pos(settings_target, px(32), px(474));
+    lv_obj_set_pos(settings_target, px(32), px(402));
     lv_obj_set_size(settings_target, px(656), px(56));
     lv_obj_set_style_text_font(settings_target, small_font(), 0);
     lv_obj_set_style_text_color(settings_target, lv_color_hex(TEXT), 0);
@@ -809,19 +845,31 @@ static void open_settings(lv_event_t *event)
     refresh_sensor_options();
     lv_obj_add_event_cb(settings_sensor, selection_changed, LV_EVENT_VALUE_CHANGED, NULL);
     lv_obj_add_event_cb(settings_target, selection_changed, LV_EVENT_VALUE_CHANGED, NULL);
-    label(settings_overlay, "Powerful (90 min)", 32, 564, body_font(), WATER);
-    label(settings_overlay, "Target above room by more than", 32, 598, small_font(), MUTED);
-    powerful_threshold_value = label(settings_overlay, "", 486, 582, body_font(), TEXT);
-    lv_obj_set_width(powerful_threshold_value, px(120));
-    lv_obj_set_style_text_align(powerful_threshold_value, LV_TEXT_ALIGN_CENTER, 0);
-    display_powerful_threshold(settings_view.powerful_threshold_tenths);
-    for (int i = 0; i < 2; ++i) {
-        lv_obj_t *button = box(settings_overlay, i ? 616 : 404, 562, 72, 64, BORDER, 14);
-        lv_obj_add_flag(button, LV_OBJ_FLAG_CLICKABLE);
-        lv_obj_add_event_cb(button, adjust_powerful_threshold, LV_EVENT_CLICKED,
-                            (void *)(intptr_t)(i ? PANEL_ROOM_TARGET_STEP : -PANEL_ROOM_TARGET_STEP));
-        lv_obj_center(label(button, i ? "+" : "-", 0, 0, body_font(), TEXT));
-        if (lv_group_get_default()) lv_group_add_obj(lv_group_get_default(), button);
+    for (int row = 0; row < 2; ++row) {
+        lv_obj_t *line = box(settings_overlay, 32, 490 + row * 78, 656, 66, BG, 0);
+        lv_obj_t *toggle = box(line, 0, 0, 78, 64, BORDER, 14);
+        lv_obj_add_flag(toggle, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_add_event_cb(toggle, toggle_powerful, LV_EVENT_CLICKED, (void *)(intptr_t)row);
+        if (lv_group_get_default()) lv_group_add_obj(lv_group_get_default(), toggle);
+        powerful_toggle[row] = label(toggle, "", 0, 0, body_font(), TEXT);
+        lv_obj_center(powerful_toggle[row]);
+        display_powerful_toggle(row, row ? settings_view.powerful_stop_enabled : settings_view.powerful_start_enabled);
+        label(line, row ? "Powerful off" : "Powerful (90 min)", 96, 0, body_font(), WATER);
+        label(line, row ? "Degrees below target" : "Target exceeds room by",
+              96, 34, small_font(), MUTED);
+        lv_obj_t *value = label(line, "", 454, 18, body_font(), TEXT);
+        lv_obj_set_width(value, px(120));
+        lv_obj_set_style_text_align(value, LV_TEXT_ALIGN_CENTER, 0);
+        if (row) powerful_stop_value = value;
+        else powerful_threshold_value = value;
+        display_powerful_threshold(value, row ? settings_view.powerful_stop_tenths : settings_view.powerful_threshold_tenths);
+        for (int i = 0; i < 2; ++i) {
+            lv_obj_t *button = box(line, i ? 584 : 372, 0, 72, 64, BORDER, 14);
+            lv_obj_add_flag(button, LV_OBJ_FLAG_CLICKABLE);
+            lv_obj_add_event_cb(button, adjust_powerful_threshold, LV_EVENT_CLICKED, (void *)(intptr_t)(row * 2 + i));
+            lv_obj_center(label(button, i ? "+" : "-", 0, 0, body_font(), TEXT));
+            if (lv_group_get_default()) lv_group_add_obj(lv_group_get_default(), button);
+        }
     }
     settings_message = label(settings_overlay, "", 32, 646, small_font(), MUTED);
     lv_obj_set_width(settings_message, px(656));
@@ -962,11 +1010,6 @@ static void thermostat(lv_obj_t *parent, int x, int y, bool tank, thermostat_vie
     view->target = target_readout(card, 318, 276);
 }
 
-static void set_text(lv_obj_t *object, const char *text)
-{
-    if (strcmp(lv_label_get_text(object), text)) lv_label_set_text(object, text);
-}
-
 static void format_reading(char *text, size_t size, panel_hm_reading_t reading,
                            const char *unit, unsigned decimals)
 {
@@ -1058,7 +1101,10 @@ static void refresh(lv_timer_t *timer)
     if (settings_host && powerful_threshold_value && !settings_closing) {
         panel_settings_snapshot_t settings;
         panel_settings_snapshot(&settings);
-        display_powerful_threshold(settings.powerful_threshold_tenths);
+        display_powerful_toggle(false, settings.powerful_start_enabled);
+        display_powerful_toggle(true, settings.powerful_stop_enabled);
+        display_powerful_threshold(powerful_threshold_value, settings.powerful_threshold_tenths);
+        display_powerful_threshold(powerful_stop_value, settings.powerful_stop_tenths);
         if (strcmp(displayed_host, settings.host) && !strcmp(lv_textarea_get_text(settings_host), displayed_host)) {
             strcpy(displayed_host, settings.host);
             lv_textarea_set_text(settings_host, displayed_host);
@@ -1082,10 +1128,9 @@ static void refresh(lv_timer_t *timer)
         if (!tank) {
             set_text(thermostats[tank].subtitle, "Room temperature");
         }
-        panel_hm_reading_t target = tank ? field[PANEL_HM_TANK_TARGET] : room_target;
+        panel_hm_reading_t target = room_target;
         if (tank) {
-            target.known = command.tank_target_known;
-            target.value = command.tank_target;
+            target = (panel_hm_reading_t){.known = true, .value = command.tank_target};
             for (int i = 0; i < 2; ++i) {
                 int next = command.tank_target + (i ? 1 : -1);
                 bool enabled =
@@ -1270,7 +1315,7 @@ static void screen_deleted(lv_event_t *event)
     mqtt_overlay = mqtt_mode = mqtt_address = mqtt_address_label = NULL;
     mqtt_message = mqtt_keyboard = mqtt_description = NULL;
     settings_icon = details_icon = panel_count = NULL;
-    settings_host = settings_message = settings_keyboard = settings_sensor = settings_target = powerful_threshold_value = NULL;
+    settings_host = settings_message = settings_keyboard = settings_sensor = settings_target = powerful_threshold_value = powerful_stop_value = NULL;
     details_overlay = NULL;
     details_status = NULL;
 }
@@ -1291,7 +1336,7 @@ void panel_gui_start(void)
     mqtt_overlay = mqtt_mode = mqtt_address = mqtt_address_label = NULL;
     mqtt_message = mqtt_keyboard = mqtt_description = NULL;
     settings_icon = details_icon = panel_count = NULL;
-    settings_host = settings_message = settings_keyboard = settings_sensor = settings_target = powerful_threshold_value = NULL;
+    settings_host = settings_message = settings_keyboard = settings_sensor = settings_target = powerful_threshold_value = powerful_stop_value = NULL;
     details_overlay = NULL;
     details_status = NULL;
     lv_obj_t *screen = lv_screen_active();

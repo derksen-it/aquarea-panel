@@ -76,27 +76,35 @@ bool panel_settings_normalize_host(const char *input, char *output, size_t capac
     return true;
 }
 
-static bool threshold_valid(int tenths)
+/* The broker connection itself must always remain a local preference. */
+enum preference { HOST, SENSOR, TARGET_TOPIC, ROOM_TARGET, POWERFUL, POWERFUL_STOP,
+                  POWERFUL_START_ON, POWERFUL_STOP_ON, PREF_COUNT };
+
+static bool threshold_valid(enum preference key, int tenths)
 {
-    return tenths >= 0 && tenths <= PANEL_POWERFUL_THRESHOLD_MAX && tenths % PANEL_ROOM_TARGET_STEP == 0;
+    int step = key == POWERFUL_STOP ? PANEL_POWERFUL_STOP_STEP : PANEL_ROOM_TARGET_STEP;
+    return tenths >= 0 && tenths <= PANEL_POWERFUL_THRESHOLD_MAX && tenths % step == 0;
 }
 
-static int load_powerful_threshold(void)
+static int load_powerful_threshold(enum preference key)
 {
+    bool stop = key == POWERFUL_STOP;
+    int fallback = stop ? PANEL_POWERFUL_STOP_DEFAULT : PANEL_POWERFUL_THRESHOLD_DEFAULT;
     char text[4] = "";
-    if (!panel_settings_powerful_load(text, sizeof(text)) || !*text) return PANEL_POWERFUL_THRESHOLD_DEFAULT;
+    bool loaded = stop ? panel_settings_powerful_stop_load(text, sizeof(text)) :
+                         panel_settings_powerful_load(text, sizeof(text));
+    if (!loaded || !*text) return fallback;
     int tenths = 0;
     for (const char *p = text; *p; ++p) {
-        if (*p < '0' || *p > '9') return PANEL_POWERFUL_THRESHOLD_DEFAULT;
+        if (*p < '0' || *p > '9') return fallback;
         tenths = tenths * 10 + *p - '0';
     }
-    return threshold_valid(tenths) ? tenths : PANEL_POWERFUL_THRESHOLD_DEFAULT;
+    return threshold_valid(key, tenths) ? tenths : fallback;
 }
 
-/* The broker connection itself must always remain a local preference. */
-enum preference { HOST, SENSOR, TARGET_TOPIC, ROOM_TARGET, POWERFUL, PREF_COUNT };
 static const char *const keys[PREF_COUNT] = {
-    "heishamon", "room_sensor", "target_topic", "room_target", "powerful_delta"
+    "heishamon", "room_sensor", "target_topic", "room_target", "powerful_delta", "powerful_stop",
+    "powerful_start_on", "powerful_stop_on"
 };
 static pthread_mutex_t sync_mutex = PTHREAD_MUTEX_INITIALIZER;
 static char sync_root[PANEL_HEISHAMON_PREFIX_MAX + 20];
@@ -114,6 +122,9 @@ static bool store_preference(enum preference key, const char *value)
     case TARGET_TOPIC: return panel_settings_listen_save(value);
     case ROOM_TARGET: return panel_settings_target_save(value);
     case POWERFUL: return panel_settings_powerful_save(value);
+    case POWERFUL_STOP: return panel_settings_powerful_stop_save(value);
+    case POWERFUL_START_ON: return panel_settings_powerful_start_on_save(value);
+    case POWERFUL_STOP_ON: return panel_settings_powerful_stop_on_save(value);
     default: return false;
     }
 }
@@ -125,7 +136,6 @@ static void apply_preference(enum preference key, const char *value, bool local,
     bool changed = strcmp(pref->value, value) != 0;
     if (!local) {
         pref->received = true;
-        pref->pending = false;
         if (!changed) return;
     } else {
         pref->pending = true;
@@ -149,6 +159,20 @@ static void apply_preference(enum preference key, const char *value, bool local,
     case ROOM_TARGET:
         if (local) panel_target_local(atoi(value));
         else panel_target_receive_local(atoi(value), replay);
+        break;
+    case POWERFUL_START_ON:
+    case POWERFUL_STOP_ON:
+        pthread_mutex_lock(&mutex);
+        if (key == POWERFUL_START_ON) state.powerful_start_enabled = *value == '1';
+        else state.powerful_stop_enabled = *value == '1';
+        panel_room_set_powerful_enabled(state.powerful_start_enabled, state.powerful_stop_enabled);
+        pthread_mutex_unlock(&mutex);
+        break;
+    case POWERFUL_STOP:
+        pthread_mutex_lock(&mutex);
+        state.powerful_stop_tenths = atoi(value);
+        pthread_mutex_unlock(&mutex);
+        panel_room_set_powerful_stop(atoi(value));
         break;
     case POWERFUL:
         pthread_mutex_lock(&mutex);
@@ -177,12 +201,27 @@ static bool save_preference(enum preference key, const char *value)
     return ok;
 }
 
-bool panel_settings_save_powerful_threshold(int tenths)
+static bool save_threshold(enum preference key, int tenths)
 {
-    if (!threshold_valid(tenths)) return false;
+    if (!threshold_valid(key, tenths)) return false;
     char text[16];
     snprintf(text, sizeof(text), "%d", tenths);
-    return save_preference(POWERFUL, text);
+    return save_preference(key, text);
+}
+
+bool panel_settings_save_powerful_threshold(int tenths)
+{
+    return save_threshold(POWERFUL, tenths);
+}
+
+bool panel_settings_save_powerful_stop(int tenths)
+{
+    return save_threshold(POWERFUL_STOP, tenths);
+}
+
+bool panel_settings_save_powerful_enabled(bool stop, bool enabled)
+{
+    return save_preference(stop ? POWERFUL_STOP_ON : POWERFUL_START_ON, enabled ? "1" : "0");
 }
 
 void panel_settings_sync_begin(void)
@@ -196,6 +235,11 @@ void panel_settings_sync_begin(void)
 /* Wire temperatures are decimal Celsius with at most one fractional digit. */
 static bool normalize_preference(enum preference key, const char *text, char *out)
 {
+    if (key == POWERFUL_START_ON || key == POWERFUL_STOP_ON) {
+        if (strcmp(text, "0") && strcmp(text, "1")) return false;
+        strcpy(out, text);
+        return true;
+    }
     if (key == HOST || key == SENSOR || key == TARGET_TOPIC) {
         if (!strcmp(text, "None")) { *out = 0; return true; }
         if (key == HOST) return panel_settings_normalize_host(text, out, PANEL_SETTINGS_HOST_MAX + 1) && *out;
@@ -210,7 +254,7 @@ static bool normalize_preference(enum preference key, const char *text, char *ou
         if (text[digits] != '.' || !isdigit((unsigned char)text[digits + 1]) || text[digits + 2]) return false;
         tenths += text[digits + 1] - '0';
     }
-    if (key == POWERFUL ? !threshold_valid(tenths) :
+    if (key != ROOM_TARGET ? !threshold_valid(key, tenths) :
         (tenths < PANEL_ROOM_TARGET_MIN || tenths > PANEL_ROOM_TARGET_MAX)) return false;
     snprintf(out, PANEL_ROOM_TOPIC_MAX + 1, "%d", tenths);
     return true;
@@ -228,7 +272,9 @@ void panel_settings_sync_receive(const char *topic, const void *payload, size_t 
         text[length] = 0;
         if (!normalize_preference(i, text, normalized)) return;
         pthread_mutex_lock(&sync_mutex);
-        if (!replay || (!prefs[i].received && !prefs[i].pending))
+        /* A delayed live echo can arrive between a second edit and its
+         * publication. Only a successful send may clear a pending edit. */
+        if (!prefs[i].pending && (!replay || !prefs[i].received))
             apply_preference(i, normalized, false, replay);
         pthread_mutex_unlock(&sync_mutex);
         return;
@@ -253,7 +299,7 @@ void panel_settings_sync_tick(bool master, bool (*publish)(const char *, const c
         char topic[sizeof(sync_root) + 32], value[sizeof(pref->value)], payload[sizeof(value)];
         snprintf(topic, sizeof(topic), "%s%s", sync_root, keys[i]);
         strcpy(value, pref->value);
-        if (i == POWERFUL || i == ROOM_TARGET) {
+        if (i == POWERFUL || i == POWERFUL_STOP || i == ROOM_TARGET) {
             int tenths = atoi(value);
             snprintf(payload, sizeof(payload), "%d.%d", tenths / 10, tenths % 10);
         } else strcpy(payload, *value ? value : "None");
@@ -271,7 +317,13 @@ void panel_settings_sync_tick(bool master, bool (*publish)(const char *, const c
 
 void panel_settings_init(void)
 {
-    int threshold = load_powerful_threshold();
+    int threshold = load_powerful_threshold(POWERFUL);
+    int stop = load_powerful_threshold(POWERFUL_STOP);
+    char flag[2];
+    bool start_on = !panel_settings_powerful_start_on_load(flag, sizeof(flag)) || strcmp(flag, "0") != 0;
+    bool stop_on = !panel_settings_powerful_stop_on_load(flag, sizeof(flag)) || strcmp(flag, "0") != 0;
+    panel_room_set_powerful_enabled(start_on, stop_on);
+    panel_room_set_powerful_stop(stop);
     panel_room_set_powerful_threshold(threshold);
     char tank[8] = "";
     bool tank_known = panel_settings_tank_load(tank, sizeof(tank)) && strlen(tank) == 2 &&
@@ -343,6 +395,9 @@ void panel_settings_init(void)
     if (mqtt_valid) strcpy(state.mqtt_address, mqtt_address);
     state.mqtt_revision = 1;
     state.powerful_threshold_tenths = threshold;
+    state.powerful_stop_tenths = stop;
+    state.powerful_start_enabled = start_on;
+    state.powerful_stop_enabled = stop_on;
     panel_heishamon_clear_http();
     if (loaded && valid) strcpy(state.host, normalized);
     snprintf(state.status, sizeof(state.status), "%s", !loaded || !valid ?
@@ -357,6 +412,9 @@ void panel_settings_init(void)
     strcpy(prefs[TARGET_TOPIC].value, listen);
     if (target_valid) snprintf(prefs[ROOM_TARGET].value, sizeof(prefs[ROOM_TARGET].value), "%d", target);
     snprintf(prefs[POWERFUL].value, sizeof(prefs[POWERFUL].value), "%d", threshold);
+    snprintf(prefs[POWERFUL_STOP].value, sizeof(prefs[POWERFUL_STOP].value), "%d", stop);
+    strcpy(prefs[POWERFUL_START_ON].value, start_on ? "1" : "0");
+    strcpy(prefs[POWERFUL_STOP_ON].value, stop_on ? "1" : "0");
     requested = *state.host != 0;
     awaiting_host = requested && state.mqtt_external;
     ++generation;
@@ -428,9 +486,9 @@ bool panel_settings_save_tank_target(int value)
 bool panel_settings_adjust_tank_target(int step)
 {
     if (step != -1 && step != 1) return false;
-    panel_cv_command_snapshot_t control;
-    panel_control_snapshot(&control);
-    return control.tank_target_known && panel_settings_save_tank_target(control.tank_target + step);
+    panel_tank_goal_t goal;
+    panel_tank_goal_snapshot(&goal);
+    return panel_settings_save_tank_target((goal.known ? goal.value : PANEL_TANK_TARGET_DEFAULT) + step);
 }
 
 bool panel_settings_save_independent_tank_control(bool enabled)

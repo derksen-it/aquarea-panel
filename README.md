@@ -267,7 +267,7 @@ a two-second heartbeat. Losing broker connectivity disables CV switching.
 
 ### Shared settings
 
-Each panel keeps its own MQTT broker mode and address. The other seven
+Each panel keeps its own MQTT broker mode and address. The other ten
 settings are shared under `aquarea_panel/<prefix>/` on that broker.
 
 | Topic suffix | Value |
@@ -276,7 +276,10 @@ settings are shared under `aquarea_panel/<prefix>/` on that broker.
 | `room_sensor` | Room temperature topic or `None` |
 | `target_topic` | External room target topic or `None` |
 | `room_target` | Panel room target in °C, e.g. `20.5` |
-| `powerful_delta` | Powerful threshold in °C, e.g. `1.0` |
+| `powerful_start_on` | Automatic Powerful start, 1 for On or 0 for Off |
+| `powerful_stop_on` | Automatic Powerful stop, 1 for On or 0 for Off |
+| `powerful_delta` | Powerful start threshold in °C, e.g. `1.0` |
+| `powerful_stop` | Powerful stop threshold in °C, e.g. `0.5` |
 | `tank_target` | Tank goal in whole °C |
 | `prevent_tank_heating` | `1` for On or `0` for Off |
 
@@ -382,6 +385,12 @@ Select **None** under **Room temperature sensor** to stop automatic requests.
 The last Panasonic setting can remain in effect if the panel stops sending
 requests. Check the target on the controller when switching control methods.
 
+Use the **On/Off** buttons on the left of the two Powerful rows in Settings
+to enable automatic start and stop independently. Both default to **On**.
+Switching a rule off keeps its threshold and leaves manual controls available.
+Re-enabling automatic start waits for the next target change. Re-enabling
+automatic stop checks the current room temperature, even during an active run.
+
 Under **Settings → Powerful (90 min)**, use **−** and **+** to set the
 temperature difference in 0.5 °C steps from 0 to 30 °C. The panel saves the
 setting automatically. The default is 1 °C.
@@ -392,6 +401,16 @@ room temperature by **more than** the configured difference. At 19 °C with the
 default setting, changing the target to 20 °C leaves Powerful off. Changing it
 to 20.5 °C starts Powerful. A falling room temperature, a repeated target or
 a change to the threshold alone cannot start it.
+
+**Settings → Powerful off** sets how far below the CV target Powerful stops.
+The default is **0.5 °C**. With a target of 21 °C, the master switches Powerful
+off at 20.5 °C or above. Set the difference to 0 °C to wait until the room
+reaches the target. You can adjust it from 0 to 30 °C in 0.1 °C steps.
+
+In Heat and Heat + Tank modes this applies to all three durations (30, 60 and
+90 minutes), including Powerful started on the Panasonic controller. The
+stop command leaves the pump and heating mode unchanged. If both thresholds
+apply, the panel keeps Powerful off.
 
 Selecting **CV Off** manually pauses room regulation until you select **CV On**
 again. Automatic room control leaves cooling and Auto modes unchanged.

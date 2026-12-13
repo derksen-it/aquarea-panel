@@ -33,6 +33,12 @@ HARNESS = r'''
 #include <string.h>
 #include <stdlib.h>
 static bool applied_dhw;
+static const char stop_topic[] = "aquarea_panel/panasonic_heat_pump/powerful_stop_on";
+static char published_stop;
+static bool capture_stop(const char *topic, const char *payload) {
+    if (!strcmp(topic, stop_topic)) published_stop = payload[0];
+    return true;
+}
 static atomic_bool slow_write;
 bool delayed_tank_save(const char *text) {
     if (!strcmp(text, "58")) {
@@ -42,11 +48,6 @@ bool delayed_tank_save(const char *text) {
     return panel_settings_tank_save(text);
 }
 void panel_control_set_tank_control(bool enabled) { applied_dhw = enabled; }
-void panel_control_snapshot(panel_cv_command_snapshot_t *state) {
-    memset(state, 0, sizeof(*state));
-    panel_tank_goal_t goal; panel_tank_goal_snapshot(&goal);
-    state->tank_target_known = goal.known; state->tank_target = goal.value;
-}
 int main(void) {
     setvbuf(stdout, NULL, _IONBF, 0);
     const char *expiry = getenv("AQUAREA_TEST_STALE_MS");
@@ -70,6 +71,13 @@ int main(void) {
             char topic[160]; panel_tank_goal_topic(topic, sizeof(topic));
             ok = panel_heishamon_receive(topic, command + 10, strlen(command + 10), panel_now_ms());
         }
+        else if (!strncmp(command, "stop_on ", 8)) ok = panel_settings_save_powerful_enabled(true, command[8] == '1');
+        else if (!strncmp(command, "echo ", 5)) panel_settings_sync_receive(stop_topic, command + 5, 1, false);
+        else if (!strcmp(command, "publish")) {
+            published_stop = 0;
+            panel_settings_sync_tick(false, capture_stop);
+        }
+        else if (!strncmp(command, "cutoff ", 7)) ok = panel_settings_save_powerful_stop(atoi(command + 7));
         else if (!strncmp(command, "boost ", 6)) ok = panel_settings_save_powerful_threshold(atoi(command + 6));
         else if (!strncmp(command, "tank ", 5)) ok = panel_settings_save_tank_target(atoi(command + 5));
         else if (!strncmp(command, "dhw ", 4)) ok = panel_settings_save_independent_tank_control(atoi(command + 4) != 0);
@@ -99,6 +107,9 @@ int main(void) {
         panel_settings_snapshot(&state);
         cJSON *root = cJSON_CreateObject();
         cJSON_AddBoolToObject(root, "ok", ok);
+        cJSON_AddBoolToObject(root, "stop_on", state.powerful_stop_enabled);
+        cJSON_AddNumberToObject(root, "published_stop", published_stop ? published_stop - '0' : -1);
+        cJSON_AddNumberToObject(root, "cutoff", state.powerful_stop_tenths);
         cJSON_AddNumberToObject(root, "boost", state.powerful_threshold_tenths);
         cJSON_AddBoolToObject(root, "dhw", applied_dhw);
         cJSON_AddBoolToObject(root, "slow_write", atomic_load(&slow_write));
@@ -147,6 +158,30 @@ int main(void) {
 
 
 class SettingsTest(unittest.TestCase):
+    def test_delayed_echo_cannot_cancel_next_edit(self):
+        probe = self.probe()
+        self.assertTrue(self.command(probe, "stop_on 0")["ok"])
+        self.assertEqual(self.command(probe, "publish")["published_stop"], 0)
+        self.assertTrue(self.command(probe, "stop_on 1")["ok"])
+        self.assertTrue(self.command(probe, "echo 0")["stop_on"])
+        self.assertEqual(self.command(probe, "publish")["published_stop"], 1)
+        self.assertTrue(self.command(self.probe())["stop_on"])
+        self.assertTrue(self.command(probe, "echo 1")["stop_on"])
+        self.assertFalse(self.command(probe, "echo 0")["stop_on"])  # Later peer change.
+        self.assertEqual(self.command(probe, "publish")["published_stop"], -1)
+
+    def test_powerful_stop(self):
+        probe = self.probe()
+        self.assertEqual(self.command(probe)["cutoff"], 5)
+        for value in (300, 299, 6, 4, 1, 0):
+            self.assertTrue(self.command(probe, f"cutoff {value}")["ok"])
+            self.assertEqual(self.command(self.probe())["cutoff"], value)
+        for value in (-1, 301):
+            self.assertFalse(self.command(probe, f"cutoff {value}")["ok"])
+        self.assertEqual(self.command(self.probe())["boost"], 10)
+        Path(str(self.path) + ".stop").write_text("aquarea-settings-v1\npowerful_stop=301\n")
+        self.assertEqual(self.command(self.probe())["cutoff"], 5)
+
     def test_powerful_threshold(self):
         probe = self.probe()
         self.assertEqual(self.command(probe)["boost"], 10)

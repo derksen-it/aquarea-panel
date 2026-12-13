@@ -12,6 +12,10 @@
 - Every panel, including a follower, must save manual changes locally and
   publish them as retained MQTT messages. All panels adopt valid changes
   and persist changed values without echoing them. Do not add version numbers.
+- While a local preference awaits publication, ignore incoming values for
+  that key, including delayed live echoes. Clear the pending edit only if
+  publication succeeds and the current value still matches the sent value.
+  Then accept live peer updates again. See test_delayed_echo_cannot_cancel_next_edit.
 - Use the existing broker and HeishaMon prefix. Test startup precedence,
   fallback, edits from a follower and persistence across restarts.
 
@@ -28,7 +32,12 @@
   the master supplies a missing value after a two-second wait. Persist changes
   on the settings worker and apply them using the existing tank control guards.
 
-## Automatic Powerful on CV target edits
+## Automatic Powerful control
+
+- Sync powerful_start_on and powerful_stop_on independently as retained
+  0 or 1 values. Both default to On. Disabling start discards pending edits.
+  Disabling stop removes its overlap guard. Preserve thresholds and manual
+  control when either rule is off.
 
 - Compare the new panel target with the selected room reading at the time of
   a local edit or changed live MQTT target. Use a strict difference above the
@@ -37,7 +46,14 @@
 - The master can hold one qualifying edit for up to 20 seconds while normal
   room control runs. Use SetPowerfulMode=3 for 90 minutes and require fresh
   Powerful_Mode_Time feedback. Skip the request if already at 90 minutes.
-  Leave timing to the pump. Test with test_panel_control.py and test_mqtt_service.py.
+  The pump manages the timer.
+- In Heat or Heat + Tank, the master requests SetPowerfulMode=0 for any
+  active duration once the measured room temperature reaches or exceeds the
+  effective CV target minus the shared powerful_stop preference (default
+  0.5 °C, adjustable in 0.1 °C steps). This includes manual and external starts. No target edit is
+  required to stop. Stop takes priority when the thresholds overlap.
+  Recheck before dispatch and require fresh Powerful_Mode_Time feedback.
+  Test with test_panel_control.py and test_mqtt_service.py.
 
 ## Zone 1 internal thermostat — December 12, 2026
 
@@ -1190,10 +1206,11 @@ Confirmed in two full-data publications:
 - The tank card shares the CV arc geometry and +/- placement. Each press changes
   the persistent own UI goal by 1 °C. These preferences can be edited offline;
   the active master applies them via MQTT. No HTTP command path exists.
-- The direct tank command API retains one latest edit during rapid presses,
-  settles for 400 ms and verifies fresh `DHW_Target_Temp` feedback. GUI edits
-  instead use the own goal model. Never roll back that goal on a command timeout
-  or incoming HeishaMon target change. Pump values stay in the shared live model.
+- Rapid button presses update the shared tank goal. There is no separate
+  queue for relative pump edits. Direct absolute tank requests still require
+  fresh `DHW_Target_Temp` feedback. Never roll back the goal on a command
+  timeout or incoming HeishaMon target change. Pump values stay in the shared
+  live model.
 
 
 ## Consistent power icons and navigation — December 12, 2026
