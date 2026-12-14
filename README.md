@@ -15,7 +15,15 @@ HeishaMon readings update the interface. Tap CV to open its live readings and he
 | Waveshare ESP32-P4-WIFI6-Touch-LCD-4B (31416) | `p4` | 720 × 720 | USB and Wi-Fi | [Shop P4](https://link.amazon/B0f25p6a7) |
 | Waveshare ESP32-S3-Touch-LCD-4B (32052) | `s3` | 480 × 480 | USB and Wi-Fi | [Shop S3](https://link.amazon/B0bBhgbmp) |
 
-Purchases through these links may earn the project maintainer a commission.
+**Aquarea Panel works best with a dedicated room temperature sensor.**
+Place it in the room you want to control so the panel can adjust heating
+based on the temperature there.
+
+Both boards support the [SwitchBot Meter Plus](https://link.amazon/B07oia3e0)
+(Amazon affiliate link) as an external Bluetooth temperature sensor.
+Learn how to [use the sensor and share readings over MQTT](#use-a-switchbot-meter-plus).
+
+Purchases through these Amazon links may earn the project maintainer a commission.
 
 Use the profile that matches your board. The firmware files are not interchangeable.
 The P4 preset requires chip revision **3.0 or newer** and the **ST7703**
@@ -225,6 +233,9 @@ SPIFFS remains reserved and unused; it is not history storage. This change does
 not add historical logging, energy integration, or a database.
 
 ## Use a SwitchBot Meter Plus
+
+**One room sensor can serve all your panels.** For best results, place it
+in the room you want to control and select **Use** on one panel.
 
 The S3 and P4 scan automatically for nearby SwitchBot Meter Plus sensors.
 No pairing or SwitchBot Hub is needed. The P4 requires C6 firmware that
