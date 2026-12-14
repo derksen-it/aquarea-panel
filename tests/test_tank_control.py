@@ -111,7 +111,7 @@ static void curve_case(const char *name) {
     feedback("Operating_Mode_State", "4");
     feedback("Heating_Mode", "0");
     feedback("Z1_Heat_Request_Temp", "0");
-    feedback("Compressor_Freq", "39");
+    feedback("Compressor_Freq", !strcmp(name, "curve_idle_start") ? "0" : "39");
     panel_target_restore_local(200, true);
     assert(panel_room_select("sensors/room/temperature"));
     room_reading("19.5");
@@ -168,6 +168,81 @@ static void curve_case(const char *name) {
     if (!strcmp(name, "curve_restore")) {
         panel_curve_learn(205, 3); panel_target_local(205); tick(); expect(0,shift,3); confirm();
         panel_target_local(200); tick(); expect(1,shift,0); confirm(); return;
+    }
+    if (!strncmp(name, "curve_dispatch_", 15)) {
+        bool timed = !strcmp(name, "curve_dispatch_hour");
+        // A temporary -1 K correction makes the next upward step equal the saved 0 K.
+        feedback("Z1_Heat_Request_Temp","-1"); tick();
+        feedback("Compressor_Freq","0"); tick(); assert(!sends);
+        feedback("Compressor_Freq","32"); tick();
+        now_ms += timed ? hour : 60000;
+        if (!timed) feedback("Compressor_Freq","0");
+        tick(); expect(0, shift, 0);
+        panel_hm_snapshot_t view; panel_heishamon_snapshot(now_ms, &view);
+        assert(panel_control_validate_curve_shift(&view, 0));
+        if (!strcmp(name, "curve_dispatch_rise")) room_reading("19.6");
+        else if (!strcmp(name, "curve_dispatch_tank")) feedback("ThreeWay_Valve_State","1");
+        else feedback("Compressor_Freq", timed ? "0" : "32");
+        panel_heishamon_snapshot(now_ms, &view);
+        assert(!panel_control_validate_curve_shift(&view, 0));
+        assert(!state().curve_pending && !state().busy);
+        return;
+    }
+    if (!strcmp(name,"curve_idle_start")) {
+        now_ms += hour; tick(); assert(!sends);
+        feedback("Compressor_Freq","32"); tick();
+        now_ms += 60000; feedback("Compressor_Freq","0"); tick(); expect(0,shift,1);
+        return;
+    }
+    if (!strcmp(name,"curve_idle_limit")) {
+        feedback("Z1_Heat_Request_Temp","5"); tick();
+        feedback("Compressor_Freq","0"); tick();
+        feedback("Compressor_Freq","32"); tick();
+        now_ms += 60000; feedback("Compressor_Freq","0"); tick(); assert(!sends);
+        return;
+    }
+    if (!strcmp(name,"curve_idle_target")) {
+        panel_target_local(205); tick();
+        feedback("Compressor_Freq","0"); tick(); assert(!sends);
+        return;
+    }
+    if (!strcmp(name,"curve_idle") || !strcmp(name,"curve_idle_day")) {
+        bool day = !strcmp(name,"curve_idle_day");
+        if (day) clock_utc += 43200;
+        now_ms += 60000; room_reading("19.4");
+        feedback("Compressor_Freq","0"); tick(); expect(0,shift,1);
+        assert(state().curve_pending && saved(200)==0);
+        tick(); assert(sends==1);
+        confirm(); tick(); assert(saved(200)==(day ? 0 : 1));
+        now_ms+=hour; feedback("Compressor_Freq","0"); tick(); assert(sends==1);
+        feedback("Compressor_Freq","32"); tick();
+        now_ms+=60000; feedback("Compressor_Freq","0"); tick(); expect(1,shift,2);
+        return;
+    }
+    if (!strcmp(name,"curve_idle_rise")) {
+        room_reading("19.6"); room_reading("19.5"); tick();
+        now_ms+=60000; feedback("Compressor_Freq","0"); tick(); tick(); assert(!sends);
+        feedback("Compressor_Freq","32"); tick();
+        room_reading("19.6"); feedback("Compressor_Freq","0"); tick(); assert(!sends);
+        return;
+    }
+    if (!strcmp(name,"curve_idle_guards")) {
+        feedback("ThreeWay_Valve_State","1"); feedback("Compressor_Freq","0"); tick();
+        feedback("ThreeWay_Valve_State","0"); tick(); assert(!sends);
+        feedback("Compressor_Freq","32"); tick();
+        feedback("Defrosting_State","1"); feedback("Compressor_Freq","0"); tick();
+        feedback("Defrosting_State","0"); tick(); assert(!sends);
+        feedback("Compressor_Freq","32"); tick();
+        room_reading("20.0"); feedback("Compressor_Freq","0"); tick(); assert(!sends);
+        return;
+    }
+    if (!strcmp(name,"curve_idle_after_hour")) {
+        now_ms+=hour; tick(); expect(0,shift,1); confirm(); tick();
+        feedback("Compressor_Freq","0"); tick(); tick(); assert(sends==1);
+        return;
+    }
+    if (!strcmp(name,"curve_pause")) {
+        room_reading("19.6"); tick(); // A rise disqualifies this cycle's idle step.
     }
     now_ms+=hour-1; tick(); assert(!sends);
     if (!strcmp(name, "curve_guards")) {
@@ -450,6 +525,9 @@ SCENARIOS = ("dispatch_equal", "dispatch_defrost", "dispatch_fault", "dispatch_t
              "dispatch_reverse", "dispatch_power", "dispatch_manual", "reconnect_running", "reconnect_paused",
              "target_retry", "target_retry_newer", "target_retry_incoming",
              "curve_late_feedback", "curve_expired_feedback", "curve_power_cycle", "curve_mode_cycle",
+             "curve_dispatch_idle", "curve_dispatch_hour", "curve_dispatch_rise", "curve_dispatch_tank",
+             "curve_idle_start", "curve_idle_limit", "curve_idle_target",
+             "curve_idle", "curve_idle_day", "curve_idle_rise", "curve_idle_guards", "curve_idle_after_hour",
              "curve_heat_only", "curve_auto", "curve_guards", "curve_rise", "curve_pause", "curve_day",
              "curve_off", "curve_lower_target", "curve_manual", "curve_restore", "manual_tank_off_no_restart", "resume_after_disconnect", "resume_after_handover",
              "startup_still_heating", "stop_at_goal", "switch_to_cv", "dip_before_stop",

@@ -29,4 +29,5 @@ void panel_control_snapshot(panel_cv_command_snapshot_t *snapshot);
 void panel_control_broker_tick(void);
 /* Called by the master worker without the master mutex. */
 bool panel_control_validate_cv_switch(const panel_hm_snapshot_t *view);
+bool panel_control_validate_curve_shift(const panel_hm_snapshot_t *view, int value);
 void panel_control_broker_stopped(void);

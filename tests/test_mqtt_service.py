@@ -873,6 +873,22 @@ class ServiceTests(unittest.TestCase):
         self.until(lambda: not self.command(service)["busy"])
         self.assertTrue(commands.empty())
 
+        # A short heating cycle below target can also raise the confirmed offset.
+        observer.publish(sensor, "19.5", qos=1).wait_for_publish(3)
+        self.feedback(observer, "main/ThreeWay_Valve_State", "0")
+        self.feedback(observer, "main/Compressor_Freq", "32")
+        self.feedback(observer, "main/Main_Outlet_Temp", "32")
+        self.until(lambda: self.command(service)["flow_known"])
+        self.feedback(observer, "main/Compressor_Freq", "0")
+        message = commands.get(timeout=5)
+        self.assertEqual((message.topic, message.payload, message.retain),
+                         ("service_test/commands/SetZ1HeatRequestTemperature", b"3", False))
+        self.feedback(observer, "main/Z1_Heat_Request_Temp", "3")
+        self.until(lambda: not self.command(service)["busy"])
+        self.feedback(observer, "main/Compressor_Freq", "0")
+        with self.assertRaises(queue.Empty):
+            commands.get(timeout=.4)
+
     def test_powerful_only_for_live_target_changes(self):
         external = self.start_broker()
         observer, commands = self.connect(external)

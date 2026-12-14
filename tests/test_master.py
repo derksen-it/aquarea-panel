@@ -30,6 +30,7 @@ static int reported_mode = 3, sensor = 0;
 static float measured = 20.4f;
 static uint64_t powerful_edit;
 static int powerful_mode, correction;
+static bool reject_curve;
 static bool curve_auto;
 static uint64_t curve_reset;
 void panel_room_control_input(panel_room_control_input_t *input) {
@@ -41,6 +42,10 @@ void panel_room_control_input(panel_room_control_input_t *input) {
 }
 static int reported_power = 1;
 static bool defrost, reject_switch, cancel_during_check;
+bool panel_control_validate_curve_shift(const panel_hm_snapshot_t *view, int value) {
+    assert(view->curve_correction.known && value >= -5 && value <= 5);
+    return !reject_curve;
+}
 bool panel_control_validate_cv_switch(const panel_hm_snapshot_t *view) {
     assert(view->mqtt_status == PANEL_HM_LIVE);
     if (cancel_during_check) panel_master_cancel_cv();
@@ -81,6 +86,8 @@ void panel_heishamon_snapshot(uint64_t now, panel_hm_snapshot_t *state) {
     state->fields[PANEL_HM_POWERFUL].value = powerful_mode;
     state->fields[PANEL_HM_DEFROST].known = true;
     state->fields[PANEL_HM_DEFROST].value = defrost;
+    state->fields[PANEL_HM_VALVE].known = true;
+    state->fields[PANEL_HM_COMPRESSOR] = (panel_hm_reading_t){.known=true, .value=0};
 }
 bool panel_mqtt_lease_cv(const char *topic, const char *payload) {
     assert(!strcmp(topic, expected_command) && !strcmp(payload, expected_payload)); ++sends; return healthy;
@@ -239,6 +246,14 @@ int main(int argc, char **argv) {
     curve_auto = true;
     assert(panel_master_queue_cv(expected_command, "-2", now_ms+15000, session));
     panel_master_tick("fixture", 1883); assert(sends == 8);
+    // Dispatch must consult the controller even when the value equals the saved offset.
+    reported_mode = 4; measured = 20; correction = -1; expected_payload = "0";
+    assert(panel_master_queue_cv(expected_command, "0", now_ms+15000, session));
+    reject_curve = true;
+    panel_master_tick("fixture", 1883); assert(sends == 8);
+    reject_curve = false;
+    assert(panel_master_queue_cv(expected_command, "0", now_ms+15000, session));
+    panel_master_tick("fixture", 1883); assert(sends == 9);
     uint64_t generation = state.generation;
     panel_master_stop();
     char own[48]; snprintf(own, sizeof(own), "online %s", state.self);

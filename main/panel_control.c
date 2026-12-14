@@ -21,7 +21,8 @@ static struct {
     panel_cv_action_t action;
     int value, source_mode;
     bool owned, function_command, tank_function;
-    bool learn_curve;
+    bool learn_curve, curve_step, curve_heating;
+    uint64_t curve_reset;
     int curve_target;
     uint64_t curve_configuration;
     panel_hm_field_t field;
@@ -55,6 +56,7 @@ static struct {
     uint64_t configuration, master_generation, mqtt_generation, reset;
     uint64_t elapsed, last;
     bool active, running, restore, lower, was_at_or_below;
+    bool was_heating, raise_on_idle;
     int target, stored;
     int superseded_offset;
     uint64_t superseded_deadline, superseded_revision;
@@ -543,6 +545,7 @@ static void reset_curve_timer(void)
 {
     auto_curve.elapsed = 0;
     auto_curve.running = false;
+    auto_curve.raise_on_idle = false;
 }
 
 /* Called only on fresh feedback for a command initiated by the controller.
@@ -613,6 +616,7 @@ static void prepare_auto_curve(const panel_hm_snapshot_t *view)
     }
     if (!room_ready(view, &room) || !panel_curve_ready(view, &room)) {
         reset_curve_timer();
+        auto_curve.was_heating = false;
         auto_curve.lower = false;
         return;
     }
@@ -620,31 +624,32 @@ static void prepare_auto_curve(const panel_hm_snapshot_t *view)
         auto_curve.was_at_or_below = true;
         auto_curve.lower = false;
     }
-    const panel_hm_reading_t *fields = view->fields;
-    bool heating = panel_curve_heating(view);
-    if (room.temperature.value >= room.target.value || !fields[PANEL_HM_VALVE].known ||
-        fields[PANEL_HM_VALVE].value != 0 || !fields[PANEL_HM_COMPRESSOR].known ||
-        fields[PANEL_HM_POWER_STATE].value != 1 || fields[PANEL_HM_MODE].value == 3 ||
-        auto_curve.restore || (request.phase != CV_IDLE && request.action == PANEL_CV_SHIFT)) {
+    int current = (int)view->curve_correction.value;
+    bool cv_enabled = panel_curve_cv_enabled(view);
+    bool heating = cv_enabled && view->fields[PANEL_HM_COMPRESSOR].value > 0;
+    if (room.temperature.value >= room.target.value || !cv_enabled ||
+        (auto_curve.restore && current != room.learned_offset) ||
+        (request.phase != CV_IDLE && request.action == PANEL_CV_SHIFT)) {
         reset_curve_timer();
     } else {
+        // A rise resets the timer but cannot arm another idle step mid-cycle.
+        if (heating && !auto_curve.was_heating) auto_curve.raise_on_idle = true;
         if (auto_curve.running) auto_curve.elapsed += now - auto_curve.last;
         auto_curve.running = heating;
     }
+    auto_curve.was_heating = heating;
     auto_curve.last = now;
     if (function_change.active || request.phase != CV_IDLE) return;
-    int current = (int)view->curve_correction.value;
     int next;
     bool learn = false;
     if (auto_curve.restore) {
         auto_curve.restore = false;
         next = room.learned_offset;
-        auto_curve.running = heating && room.temperature.value < room.target.value;
     } else if (auto_curve.lower) {
         auto_curve.lower = false;
         next = current - 1;
         learn = true;
-    } else if (heating && auto_curve.elapsed >= CURVE_INTERVAL_MS) {
+    } else if ((!heating && auto_curve.raise_on_idle) || (heating && auto_curve.elapsed >= CURVE_INTERVAL_MS)) {
         next = current + 1;
         learn = true;
         reset_curve_timer();
@@ -652,9 +657,41 @@ static void prepare_auto_curve(const panel_hm_snapshot_t *view)
     if (!panel_curve_allowed(view, &room, next)) return;
     if (queue_request(PANEL_CV_SHIFT, next, view, false, true)) {
         request.curve_configuration = room.configuration_revision;
+        request.curve_reset = room.curve_reset;
+        request.curve_step = learn;
+        request.curve_heating = heating;
         request.curve_target = target;
         request.learn_curve = learn && night_time();
     }
+}
+
+/* A daytime step can land on the stored offset. Only a genuine restore may
+ * bypass the conditions for raising or lowering the curve. */
+bool panel_control_validate_curve_shift(const panel_hm_snapshot_t *view, int value)
+{
+    pthread_mutex_lock(&mutex);
+    bool active = request.phase == CV_WAITING && request.action == PANEL_CV_SHIFT &&
+        request.owned && request.value == value;
+    if (active) {
+        panel_room_control_input_t room;
+        panel_room_control_input(&room);
+        bool valid = !cv_manual_paused && room.configuration_revision == request.curve_configuration &&
+            room.curve_reset == request.curve_reset && panel_curve_ready(view, &room);
+        if (request.curve_step) {
+            valid = valid && panel_curve_step_allowed(view, &room, value) &&
+                (value < view->curve_correction.value ||
+                 (view->fields[PANEL_HM_COMPRESSOR].value > 0) == request.curve_heating);
+        } else {
+            valid = valid && value == room.learned_offset;
+        }
+        if (!valid) {
+            request.phase = CV_IDLE;
+            snprintf(request.message, sizeof(request.message), "Request cancelled; curve conditions changed");
+        }
+        active = valid;
+    }
+    pthread_mutex_unlock(&mutex);
+    return active;
 }
 
 static void prepare_goal_change(void)

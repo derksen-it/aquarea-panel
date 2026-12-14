@@ -125,7 +125,11 @@
   Show saved values for 16–22 °C every half degree in details.
 - Restore the saved offset when Auto starts or the target changes. Raise by
   1 K after 60 active CV minutes below target without a room temperature rise.
-  Compressor stops pause timing. Reset on any rise, target or offset change,
+  Also raise once on Heating to Idle below target if no room temperature rise
+  occurred during that cycle, even before 60 minutes. Skip the idle step if
+  the timer already raised the offset in that cycle. Recheck compressor state
+  at dispatch. Compressor stops pause timing when no step is taken.
+  Reset on any rise, target or offset change,
   reaching target, CV off, tank heating or defrost. Lower once by 1 K after
   confirmed automatic shutdown due to crossing above the same target.
 - Save only learning steps requested and confirmed with the sun down in

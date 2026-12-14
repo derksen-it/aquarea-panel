@@ -354,6 +354,8 @@ void panel_master_tick(const char *host, int port)
             ((!edit && !stop) || powerful_current(&model, stop, &edit)) &&
             (!source_power_known || (model.fields[PANEL_HM_POWER_STATE].known && model.fields[PANEL_HM_POWER_STATE].value == source_power)) &&
             (!sends_switch || panel_control_validate_cv_switch(&model));
+        if (sends_zone && !panel_room_setpoint_valid(zone_target) &&
+            !panel_control_validate_curve_shift(&model, zone_target)) return;
         if (!valid) return;
         /* The control check may wait for the broker worker. Check cancellation
          * and ownership after it, without holding the master lock across I/O. */

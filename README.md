@@ -579,6 +579,11 @@ offset. The panel adjusts neighbouring entries as needed to keep this order.
 
 - After 60 minutes of active space heating below target with no rise in room
   temperature, the offset increases by 1 K. A stopped compressor pauses the timer.
+- When CV goes from **Heating** to **Idle**, the offset also increases by 1 K
+  if the room is still below target and the temperature never rose during
+  that heating cycle. This can happen before 60 minutes. The idle step
+  resets the timer and is skipped if the timer already raised the offset
+  during the same cycle.
 - Any room temperature rise, offset or target change, reaching target, CV
   shutdown, tank heating or defrost resets the timer.
 - The offset drops by 1 K once the pump confirms an automatic CV shutdown
