@@ -15,20 +15,23 @@ HeishaMon readings update the interface. Tap CV to open its live readings and he
 | Waveshare ESP32-P4-WIFI6-Touch-LCD-4B (31416) | `p4` | 720 × 720 | USB and Wi-Fi | [Shop P4](https://link.amazon/B0f25p6a7) |
 | Waveshare ESP32-S3-Touch-LCD-4B (32052) | `s3` | 480 × 480 | USB and Wi-Fi | [Shop S3](https://link.amazon/B0bBhgbmp) |
 
-**Aquarea Panel works best with a dedicated room temperature sensor.**
-Place it in the room you want to control so the panel can adjust heating
-based on the temperature there.
-
-Both boards support the [SwitchBot Meter Plus](https://link.amazon/B07oia3e0)
-(Amazon affiliate link) as an external Bluetooth temperature sensor.
-Learn how to [use the sensor and share readings over MQTT](#use-a-switchbot-meter-plus).
-
-Purchases through these Amazon links may earn the project maintainer a commission.
-
 Use the profile that matches your board. The firmware files are not interchangeable.
 The P4 preset requires chip revision **3.0 or newer** and the **ST7703**
 display controller. Check both before flashing. The P4 profile does not
 support the JD9365DA display variant.
+
+## Room sensors used for testing
+
+**Aquarea Panel works best with a dedicated room temperature sensor.**
+Place it in the room you want to control so the panel can adjust heating
+based on the temperature there.
+
+| Sensor | Wireless protocol | How the panel receives the temperature | Amazon (affiliate links) |
+| --- | --- | --- | --- |
+| SwitchBot Meter Plus | Bluetooth Low Energy (BLE) | **Very easy to set up.** [Connects directly over Bluetooth](#use-a-switchbot-meter-plus) on the S3 and P4 without pairing or a hub. | [Shop SwitchBot](https://link.amazon/B07oia3e0) |
+| SONOFF SNZB-02D | Zigbee | Via a home automation system such as [Homey Pro (2026)](https://link.amazon/B0gAaNfcT), configured to publish the temperature to MQTT on a topic such as `sensors/living_room/temperature` | [Shop SONOFF](https://link.amazon/B07mCVgOZ) |
+
+Purchases through the Amazon links above may earn the project maintainer a commission.
 
 ## 1. Prepare your computer
 
