@@ -4,6 +4,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include "panel_curve.h"
+#include "panel_switchbot.h"
 
 #define PANEL_HEISHAMON_DEFAULT_PREFIX "panasonic_heat_pump"
 #define PANEL_HEISHAMON_DEFAULT_STALE_MS 360000
@@ -108,19 +109,34 @@ void panel_heishamon_snapshot(uint64_t now_ms, panel_hm_snapshot_t *snapshot);
 void panel_heishamon_transport_lost(void);
 
 /* External room sensors: one topic level, bounded latest values, no history.
- * Values do not expire: publishers may report only temperature changes. */
+ * Ordinary MQTT sensors may report only changes. Meter Plus broadcasts expire. */
 #define PANEL_ROOM_SENSOR_MAX 16
+/* Reserve a separate quota for periodic Meter Plus readings. */
+#define PANEL_ROOM_DISCOVERY_MAX (2 * PANEL_ROOM_SENSOR_MAX)
 #define PANEL_ROOM_TOPIC_MAX 127
 typedef struct {
     char topic[PANEL_ROOM_TOPIC_MAX + 1];
     panel_hm_reading_t temperature;
+    panel_meter_t meter;
+    uint64_t radio_ms, published_ms;
+    bool local_meter;
 } panel_room_sensor_t;
 typedef struct {
-    panel_room_sensor_t sensors[PANEL_ROOM_SENSOR_MAX];
+    panel_room_sensor_t sensors[PANEL_ROOM_DISCOVERY_MAX];
     size_t count;
     char selected[PANEL_ROOM_TOPIC_MAX + 1];
     panel_hm_reading_t temperature;
 } panel_room_snapshot_t;
+typedef struct {
+    char ids[PANEL_ROOM_SENSOR_MAX][13];
+    size_t count;
+} panel_meter_sharing_t;
+
+void panel_room_meter_sharing(panel_meter_sharing_t *out);
+void panel_room_set_meter_sharing(const panel_meter_sharing_t *sharing);
+const char *panel_room_meter_id(const char *topic);
+bool panel_room_meter_receive(const char *topic, const panel_meter_t *meter, uint64_t now);
+void panel_room_meter_publish(uint64_t now, bool (*publish)(const char *, const char *));
 bool panel_room_topic_valid(const char *topic);
 bool panel_room_select(const char *topic);
 void panel_room_snapshot(uint64_t now_ms, panel_room_snapshot_t *snapshot);

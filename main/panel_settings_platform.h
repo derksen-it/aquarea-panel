@@ -9,6 +9,8 @@ bool panel_settings_network_ready(void);
 int panel_settings_http_get(const char *host, const char *path, char *body, size_t capacity);
 bool panel_settings_cancelled(void);
 
+bool panel_settings_ble_load(char *value, size_t capacity);
+bool panel_settings_ble_save(const char *value);
 bool panel_settings_room_load(char *topic, size_t capacity);
 bool panel_settings_room_save(const char *topic);
 

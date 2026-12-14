@@ -10,6 +10,26 @@
 #include "panel_time.h"
 #include "panel_settings.h"
 #include "panel_control.h"
+#include "panel_wifi_setup.h"
+static uint32_t typing_time;
+static uint32_t gui_ticks(void) { return SDL_GetTicks() + typing_time; }
+static panel_wifi_view_t wifi;
+void panel_wifi_snapshot(panel_wifi_view_t *view) { *view = wifi; }
+void panel_wifi_scan(void)
+{
+    wifi.count = 1;
+    wifi.networks[0] = (panel_wifi_network_t){"Example Wi-Fi", -56};
+    ++wifi.scan_id;
+}
+bool panel_wifi_connect(const char *ssid, const char *password)
+{
+    assert(!strcmp(ssid, "Example Wi-Fi"));
+    if (strlen(password) < 8) return false;
+    assert(!strcmp(password, "test-only"));
+    strcpy(wifi.ssid, ssid);
+    strcpy(wifi.ip, "192.0.2.5");
+    return true;
+}
 extern bool panel_master_test_allowed;
 extern unsigned panel_master_test_count;
 
@@ -164,12 +184,43 @@ int main(int argc, char **argv)
     assert(SDL_Init(SDL_INIT_VIDEO) == 0);
     lv_init();
     lv_display_t *display = lv_sdl_window_create(size, size);
+    lv_tick_set_cb(gui_ticks);
     assert(panel_heishamon_configure("panasonic_heat_pump", 360000));
     panel_settings_init();
     panel_gui_start();
     lv_obj_t *screen = lv_screen_active();
     lv_indev_t *pointer = lv_indev_create(); lv_indev_set_type(pointer, LV_INDEV_TYPE_POINTER);
     lv_indev_set_display(pointer, display); lv_indev_set_read_cb(pointer, read_pointer);
+    lv_obj_t *setup = lv_obj_get_parent(find_text(screen, "Wi-Fi"));
+    assert_back_position(setup, size);
+    assert(find_text(setup, "-56 dBm"));
+    const char *wifi_path = getenv("AQUAREA_WIFI_SCREENSHOT");
+    if (wifi_path && *wifi_path) screenshot(display, wifi_path);
+    tap_button(pointer, lv_obj_get_parent(find_text(setup, "Example Wi-Fi")));
+    lv_obj_t *wifi_keyboard = find_type(setup, &lv_keyboard_class);
+    assert(lv_obj_is_visible(wifi_keyboard));
+    lv_obj_t *password = lv_keyboard_get_textarea(wifi_keyboard);
+    assert(lv_textarea_get_password_mode(password));
+    lv_obj_t *connect = lv_obj_get_parent(find_text(setup, "Connect"));
+    tap_button(pointer, connect);
+    assert(find_text(setup, "Use 8-63 password bytes or a 64-digit hexadecimal key."));
+    lv_obj_t *extra = lv_obj_get_child(lv_obj_get_parent(wifi_keyboard), 0);
+    lv_buttonmatrix_set_selected_button(extra, 10);
+    lv_obj_send_event(extra, LV_EVENT_VALUE_CHANGED, NULL);
+    assert(!strcmp(lv_textarea_get_text(password), "^"));
+    lv_textarea_set_text(password, "test-");
+    for (int i = 0; i < 90; ++i) {
+        typing_time += 1000;
+        lv_timer_handler();
+    }
+    assert(!wifi.ssid[0] && !strcmp(lv_textarea_get_text(password), "test-"));
+    assert(lv_obj_is_visible(wifi_keyboard));
+    lv_textarea_add_text(password, "only");
+    tap_button(pointer, connect);
+    assert(!*lv_textarea_get_text(password));
+    assert(find_text(setup, "Connected to Example Wi-Fi   192.0.2.5"));
+    tap_button(pointer, lv_obj_get_parent(find_text(setup, "Back")));
+    assert(!find_text(screen, "Wi-Fi"));
     lv_obj_t *initial_tank = lv_obj_get_parent(find_text(screen, "TANK"));
     assert(find_text(initial_tank, "55.0 °C"));
     assert_target_between_buttons(initial_tank, "55.0 °C");
@@ -309,6 +360,10 @@ int main(int argc, char **argv)
     // Settings must remain usable while background labels update.
     lv_obj_t *gear = lv_obj_get_parent(find_text(screen, LV_SYMBOL_SETTINGS));
     lv_obj_send_event(gear, LV_EVENT_CLICKED, NULL);
+    tap_button(pointer, lv_obj_get_parent(find_text(screen, "Wi-Fi")));
+    setup = lv_obj_get_parent(find_text(screen, "Connected to Example Wi-Fi   192.0.2.5"));
+    assert(!strcmp(lv_textarea_get_text(find_type(setup, &lv_textarea_class)), wifi.ssid));
+    tap_button(pointer, lv_obj_get_parent(find_text(setup, "Back")));
     lv_obj_t *input = NULL;
     lv_obj_t *overlay = lv_obj_get_parent(find_text(screen, "HeishaMon IP / hostname"));
     for (uint32_t i = 0; i < lv_obj_get_child_count(overlay); ++i) {
@@ -350,9 +405,73 @@ int main(int argc, char **argv)
     lv_dropdown_set_selected(dropdown, 1);
     lv_obj_send_event(dropdown, LV_EVENT_VALUE_CHANGED, NULL);
     assert(panel_heishamon_receive("sensors/bedroom/temperature", "18", 2, panel_now_ms()));
+    const char *meter_topic = "sensors/switchbot_AABBCCDDEEFF/temperature";
+    panel_meter_t meter = {217, 46, 88, -63};
+    assert(panel_room_meter_receive(meter_topic, &meter, panel_now_ms()));
     refresh();
     assert(strstr(lv_dropdown_get_options(dropdown), "sensors/bedroom/temperature"));
     assert(lv_dropdown_get_selected(dropdown) == 1);
+    assert(strstr(lv_dropdown_get_options(dropdown), "Meter Plus AABBCCDDEEFF  RH 46%  Bat 88%  -63 dBm"));
+    const char *remote = "sensors/switchbot_112233445566/temperature";
+    assert(panel_heishamon_receive(remote, "18.5", 4, panel_now_ms()));
+    lv_obj_t *bluetooth = lv_obj_get_parent(find_text(overlay, "Bluetooth"));
+    tap_button(pointer, bluetooth);
+    lv_obj_t *sharing = lv_obj_get_parent(find_text(screen, "SwitchBot Meter Plus"));
+    lv_obj_t *local_row = lv_obj_get_parent(find_text(sharing, "AABBCCDDEEFF"));
+    lv_obj_t *remote_row = lv_obj_get_parent(find_text(sharing, "112233445566"));
+    lv_obj_t *check = find_type(local_row, &lv_checkbox_class);
+    lv_obj_t *use = lv_obj_get_child(local_row, -1);
+    lv_obj_t *remote_use = lv_obj_get_child(remote_row, -1);
+    assert(check && !lv_obj_has_state(check, LV_STATE_CHECKED));
+    assert(!lv_obj_has_state(use, LV_STATE_CHECKED));
+    assert(lv_obj_has_state(find_type(remote_row, &lv_checkbox_class), LV_STATE_DISABLED));
+    tap_button(pointer, use);
+    assert(lv_obj_has_state(use, LV_STATE_CHECKED) && !lv_obj_has_state(check, LV_STATE_CHECKED));
+    assert(lv_dropdown_get_selected(dropdown) == 3);
+    tap_button(pointer, check);
+    assert(lv_obj_has_state(check, LV_STATE_CHECKED));
+    if (wifi_path && *wifi_path) {
+        char path[512];
+        snprintf(path, sizeof(path), "%s.ble.bmp", wifi_path);
+        SDL_Delay(300);
+        lv_timer_handler();
+        screenshot(display, path);
+    }
+    uint64_t radio_time = panel_now_ms();
+    assert(panel_heishamon_receive_mqtt(meter_topic, "18.5", 4, radio_time + 11000, false));
+    typing_time += 1100;
+    lv_timer_handler();
+    assert(find_text(local_row, "18.5 °C   MQTT"));
+    tap_button(pointer, remote_use);
+    assert(lv_obj_has_state(remote_use, LV_STATE_CHECKED) && !lv_obj_has_state(use, LV_STATE_CHECKED));
+    assert(lv_obj_has_state(check, LV_STATE_CHECKED) && lv_dropdown_get_selected(dropdown) == 4);
+    tap_button(pointer, remote_use);
+    assert(lv_dropdown_get_selected(dropdown) == 0);
+    panel_room_snapshot_t expired;
+    panel_room_snapshot(radio_time + 72000, &expired);
+    typing_time += 1100;
+    lv_timer_handler();
+    assert(!find_text(sharing, "112233445566"));
+    assert(find_text(sharing, "AABBCCDDEEFF") && find_text(sharing, "Waiting for data"));
+    assert(panel_room_meter_receive(meter_topic, &meter, panel_now_ms()));
+    typing_time += 1100;
+    lv_timer_handler();
+    tap_button(pointer, lv_obj_get_parent(find_text(sharing, "Back")));
+    tap_button(pointer, bluetooth);
+    sharing = lv_obj_get_parent(find_text(screen, "SwitchBot Meter Plus"));
+    check = find_type(sharing, &lv_checkbox_class);
+    assert(lv_obj_has_state(check, LV_STATE_CHECKED));
+    tap_button(pointer, check);
+    assert(!lv_obj_has_state(check, LV_STATE_CHECKED));
+    tap_button(pointer, lv_obj_get_parent(find_text(sharing, "Back")));
+    lv_dropdown_set_selected(dropdown, 3);
+    lv_obj_send_event(dropdown, LV_EVENT_VALUE_CHANGED, NULL);
+    panel_room_snapshot_t selected_meter;
+    panel_room_snapshot(panel_now_ms(), &selected_meter);
+    assert(!strcmp(selected_meter.selected, meter_topic) && selected_meter.temperature.known);
+    assert(fabsf(selected_meter.temperature.value - 21.7f) < 0.001f);
+    lv_dropdown_set_selected(dropdown, 1);
+    lv_obj_send_event(dropdown, LV_EVENT_VALUE_CHANGED, NULL);
     assert(input && !strcmp(lv_textarea_get_text(input), installer_host ? installer_host : ""));
     lv_textarea_set_text(input, "http://heishamon.local/");
     lv_obj_send_event(input, LV_EVENT_FOCUSED, NULL);

@@ -2,6 +2,10 @@
 #define _POSIX_C_SOURCE 200809L
 #endif
 #include "panel_gui.h"
+#if defined(ESP_PLATFORM) || defined(PANEL_WIFI_UI_TEST)
+#define PANEL_RADIO_UI
+#include "panel_wifi_setup.h"
+#endif
 #include "lvgl.h"
 #include "panel_heishamon.h"
 #include "panel_time.h"
@@ -54,25 +58,45 @@ static struct {
     int value;
 } cv_buttons[18];
 static unsigned cv_button_count;
-static char sensor_options[PANEL_ROOM_SENSOR_MAX + 2][PANEL_ROOM_TOPIC_MAX + 1];
+static char sensor_options[PANEL_ROOM_DISCOVERY_MAX + 2][PANEL_ROOM_TOPIC_MAX + 1];
 static size_t sensor_option_count;
 static char target_options[PANEL_ROOM_SENSOR_MAX + 2][PANEL_ROOM_TOPIC_MAX + 1];
 static size_t target_option_count;
 /* GUI-thread scratch buffers keep discovery off the firmware task stack. */
 static panel_room_snapshot_t room_view, target_view;
 
+static void append_sensor_option(char *options, const char *topic, const panel_room_sensor_t *sensor)
+{
+    strcat(options, "\n");
+    const char *id = panel_room_meter_id(topic);
+    if (!id) {
+        strcat(options, topic);
+        return;
+    }
+    char name[PANEL_ROOM_TOPIC_MAX + 1];
+    if (sensor && sensor->local_meter && sensor->temperature.known && sensor->radio_ms == sensor->temperature.updated_ms)
+        snprintf(name, sizeof(name), "Meter Plus %.12s  RH %u%%  Bat %u%%  %d dBm",
+                 id, sensor->meter.humidity, sensor->meter.battery, sensor->meter.rssi);
+    else
+        snprintf(name, sizeof(name), "Meter Plus %.12s  %s", id,
+                 sensor && sensor->temperature.known ? "MQTT" : "Waiting for data");
+    strcat(options, name);
+}
+
 static void refresh_topic_options(lv_obj_t *dropdown, const panel_room_snapshot_t *view,
                                   char entries[][PANEL_ROOM_TOPIC_MAX + 1], size_t *count)
 {
     if (!dropdown || lv_dropdown_is_open(dropdown)) return;
     const char *pending = view->selected;
-    static char options[(PANEL_ROOM_SENSOR_MAX + 2) * (PANEL_ROOM_TOPIC_MAX + 2)];
+    static char options[(PANEL_ROOM_DISCOVERY_MAX + 2) * (PANEL_ROOM_TOPIC_MAX + 2)];
     strcpy(options, "None");
     (*count) = 1;
     entries[0][0] = 0;
     for (size_t i = 0; i < view->count; ++i) {
+        if (panel_room_meter_id(view->sensors[i].topic) && !view->sensors[i].temperature.known &&
+            !view->sensors[i].local_meter) continue;
         strcpy(entries[(*count)++], view->sensors[i].topic);
-        strcat(options, "\n"); strcat(options, view->sensors[i].topic);
+        append_sensor_option(options, view->sensors[i].topic, &view->sensors[i]);
     }
     unsigned selected = 0;
     for (size_t i = 1; i < (*count); ++i)
@@ -80,7 +104,7 @@ static void refresh_topic_options(lv_obj_t *dropdown, const panel_room_snapshot_
     if (*pending && !selected) {
         selected = (unsigned)(*count);
         strcpy(entries[(*count)++], pending);
-        strcat(options, "\n"); strcat(options, pending);
+        append_sensor_option(options, pending, NULL);
     }
     if (strcmp(lv_dropdown_get_options(dropdown), options)) lv_dropdown_set_options(dropdown, options);
     lv_dropdown_set_selected(dropdown, selected);
@@ -802,6 +826,329 @@ static void adjust_powerful_threshold(lv_event_t *event)
     display_powerful_threshold(stop ? powerful_stop_value : powerful_threshold_value, next);
 }
 
+#ifdef PANEL_RADIO_UI
+static lv_obj_t *ble_overlay, *ble_list, *ble_note;
+typedef struct {
+    char id[13];
+    lv_obj_t *share, *use, *reading;
+} meter_row_t;
+/* Discovered meters plus saved permissions and a selected, missing meter. */
+static meter_row_t ble_rows[2 * PANEL_ROOM_SENSOR_MAX + 1];
+static size_t ble_count;
+
+static void close_bluetooth(lv_event_t *event)
+{
+    (void)event;
+    lv_obj_delete(ble_overlay);
+    ble_overlay = NULL;
+}
+
+static void update_meter_checks(void)
+{
+    const char *selected = panel_room_meter_id(room_view.selected);
+    for (size_t i = 0; i < ble_count; ++i)
+        lv_obj_set_state(ble_rows[i].use, LV_STATE_CHECKED, selected && !strncmp(ble_rows[i].id, selected, 12));
+}
+
+static void toggle_meter(lv_event_t *event)
+{
+    meter_row_t *row = lv_event_get_user_data(event);
+    lv_obj_t *check = lv_event_get_target(event);
+    bool enabled = lv_obj_has_state(check, LV_STATE_CHECKED);
+    bool ok;
+    if (check == row->share) {
+        ok = panel_settings_share_meter(row->id, enabled);
+    } else {
+        char topic[48];
+        snprintf(topic, sizeof(topic), "sensors/switchbot_%s/temperature", row->id);
+        panel_room_snapshot(panel_now_ms(), &room_view);
+        /* A peer may have changed the selection since the last GUI refresh. */
+        ok = (!enabled && strcmp(topic, room_view.selected)) ||
+             panel_settings_save_room_sensor(enabled ? topic : "");
+    }
+    set_text(ble_note, ok ? "" : "Could not save setting. Check storage and try again.");
+    if (!ok) lv_obj_set_state(check, LV_STATE_CHECKED, !enabled);
+    refresh_sensor_options();
+    /* Do not delete the active checkbox inside its own event handler. */
+    update_meter_checks();
+}
+
+static lv_obj_t *meter_checkbox(lv_obj_t *parent, int x, meter_row_t *row)
+{
+    lv_obj_t *check = lv_checkbox_create(parent);
+    lv_checkbox_set_text(check, "");
+    lv_obj_set_pos(check, px(x), px(8));
+    lv_obj_set_size(check, px(76), px(68));
+    lv_obj_set_style_text_font(check, body_font(), 0);
+    lv_obj_set_style_pad_left(check, px(23), 0);
+    lv_obj_set_style_pad_top(check, px(19), 0);
+    lv_obj_add_event_cb(check, toggle_meter, LV_EVENT_VALUE_CHANGED, row);
+    return check;
+}
+
+static void add_meter_row(const char *id)
+{
+    meter_row_t *row = &ble_rows[ble_count];
+    strcpy(row->id, id);
+    lv_obj_t *card = box(ble_list, 0, ble_count++ * 94, 644, 84, CARD, 14);
+    label(card, row->id, 18, 12, body_font(), TEXT);
+    row->reading = label(card, "", 18, 48, small_font(), WATER);
+    row->share = meter_checkbox(card, 426, row);
+    row->use = meter_checkbox(card, 548, row);
+}
+
+typedef struct {
+    char id[13];
+    const panel_room_sensor_t *sensor;
+    bool shared;
+} visible_meter_t;
+
+static visible_meter_t *visible_meter(visible_meter_t *meters, size_t *count, const char *id)
+{
+    for (size_t i = 0; i < *count; ++i)
+        if (!strncmp(meters[i].id, id, 12)) return &meters[i];
+    visible_meter_t *entry = &meters[(*count)++];
+    snprintf(entry->id, sizeof(entry->id), "%.12s", id);
+    return entry;
+}
+
+static void refresh_bluetooth(void)
+{
+    if (!ble_overlay) return;
+    panel_meter_sharing_t sharing;
+    panel_room_meter_sharing(&sharing);
+    static visible_meter_t meters[2 * PANEL_ROOM_SENSOR_MAX + 1];
+    memset(meters, 0, sizeof(meters));
+    size_t count = 0;
+    for (size_t i = 0; i < room_view.count; ++i) {
+        const panel_room_sensor_t *sensor = &room_view.sensors[i];
+        const char *id = panel_room_meter_id(sensor->topic);
+        if (id && (sensor->temperature.known || sensor->local_meter))
+            visible_meter(meters, &count, id)->sensor = sensor;
+    }
+    for (size_t i = 0; i < sharing.count; ++i)
+        visible_meter(meters, &count, sharing.ids[i])->shared = true;
+    const char *selected = panel_room_meter_id(room_view.selected);
+    if (selected) visible_meter(meters, &count, selected);
+
+    /* Rebuild only when identities change. Expired unselected, unshared
+     * meters disappear even if the user leaves this screen open. */
+    bool changed = count != ble_count;
+    for (size_t i = 0; !changed && i < count; ++i)
+        changed = strcmp(meters[i].id, ble_rows[i].id) != 0;
+    if (changed) {
+        lv_obj_clean(ble_list);
+        ble_count = 0;
+        for (size_t i = 0; i < count; ++i) add_meter_row(meters[i].id);
+    }
+    update_meter_checks();
+    for (size_t i = 0; i < count; ++i) {
+        meter_row_t *row = &ble_rows[i];
+        const panel_room_sensor_t *sensor = meters[i].sensor;
+        bool local = sensor && sensor->local_meter;
+        lv_obj_set_state(row->share, LV_STATE_CHECKED, meters[i].shared);
+        lv_obj_set_state(row->share, LV_STATE_DISABLED, !meters[i].shared && !local);
+        char text[96] = "Waiting for data";
+        if (sensor && sensor->temperature.known) {
+            double value = sensor->temperature.value;
+            if (local && sensor->radio_ms == sensor->temperature.updated_ms)
+                snprintf(text, sizeof(text), "%.1f °C   RH %u%%   Bat %u%%   %d dBm",
+                         value, sensor->meter.humidity, sensor->meter.battery, sensor->meter.rssi);
+            else snprintf(text, sizeof(text), "%.1f °C   MQTT", value);
+        }
+        set_text(row->reading, text);
+    }
+    if (!ble_count) set_text(ble_note, "No Meter Plus sensors found yet.");
+    else if (!strcmp(lv_label_get_text(ble_note), "No Meter Plus sensors found yet."))
+        set_text(ble_note, "");
+}
+
+static void open_bluetooth(lv_event_t *event)
+{
+    (void)event;
+    hide_keyboard(NULL);
+    ble_overlay = box(lv_screen_active(), 0, 0, 720, 720, BG, 0);
+    label(ble_overlay, "Bluetooth", 32, 22, compact ? &lv_font_montserrat_24 : &lv_font_montserrat_32, TEXT);
+    back_button(ble_overlay, close_bluetooth);
+    label(ble_overlay, "Share via MQTT from one panel per sensor.", 32, 86, small_font(), MUTED);
+    label(ble_overlay, "Use sets the room sensor for all panels.", 32, 114, small_font(), MUTED);
+    label(ble_overlay, "SwitchBot Meter Plus", 48, 166, body_font(), WATER);
+    label(ble_overlay, "Share", 466, 166, body_font(), WATER);
+    label(ble_overlay, "Use", 598, 166, body_font(), WATER);
+    ble_list = box(ble_overlay, 32, 212, 656, 432, BG, 0);
+    lv_obj_add_flag(ble_list, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_set_scroll_dir(ble_list, LV_DIR_VER);
+    ble_note = label(ble_overlay, "", 32, 660, small_font(), HEAT);
+    ble_count = 0;
+    panel_room_snapshot(panel_now_ms(), &room_view);
+    refresh_bluetooth();
+}
+
+static lv_obj_t *wifi_overlay, *wifi_list, *wifi_name, *wifi_password, *wifi_keyboard;
+static lv_obj_t *wifi_status, *wifi_note, *wifi_keys;
+static panel_wifi_view_t wifi_view;
+static unsigned displayed_scan;
+
+static void close_wifi(lv_event_t *event)
+{
+    (void)event;
+    lv_obj_delete(wifi_overlay);
+    wifi_overlay = NULL;
+}
+
+static void wifi_edit(lv_event_t *event)
+{
+    lv_keyboard_set_textarea(wifi_keyboard, lv_event_get_target(event));
+    lv_obj_remove_flag(wifi_keys, LV_OBJ_FLAG_HIDDEN);
+}
+
+static void wifi_extra_key(lv_event_t *event)
+{
+    lv_obj_t *keys = lv_event_get_target(event);
+    uint32_t index = lv_buttonmatrix_get_selected_button(keys);
+    if (index != LV_BUTTONMATRIX_BUTTON_NONE)
+        lv_textarea_add_text(lv_keyboard_get_textarea(wifi_keyboard), lv_buttonmatrix_get_button_text(keys, index));
+}
+
+static void wifi_keyboard_done(lv_event_t *event)
+{
+    if (lv_event_get_code(event) == LV_EVENT_READY &&
+        lv_keyboard_get_textarea(wifi_keyboard) == wifi_name) {
+        lv_keyboard_set_textarea(wifi_keyboard, wifi_password);
+    } else {
+        lv_obj_add_flag(wifi_keys, LV_OBJ_FLAG_HIDDEN);
+    }
+}
+
+static void wifi_select(lv_event_t *event)
+{
+    lv_obj_t *row = lv_event_get_target(event);
+    lv_textarea_set_text(wifi_name, lv_label_get_text(lv_obj_get_child(row, 0)));
+    lv_textarea_set_text(wifi_password, "");
+    lv_label_set_text(wifi_note, "");
+    lv_keyboard_set_textarea(wifi_keyboard, wifi_password);
+    lv_obj_remove_flag(wifi_keys, LV_OBJ_FLAG_HIDDEN);
+}
+
+static void refresh_wifi(void)
+{
+    if (!wifi_overlay) return;
+    panel_wifi_snapshot(&wifi_view);
+    if (wifi_view.unavailable) lv_label_set_text(wifi_status, "Wi-Fi unavailable. Restart the panel.");
+    else if (wifi_view.testing) lv_label_set_text(wifi_status, "Connecting... Waiting for an IP address.");
+    else if (wifi_view.save_failed) lv_label_set_text(wifi_status, "Could not save Wi-Fi settings. Try again.");
+    else if (wifi_view.failed && *wifi_view.ip)
+        lv_label_set_text_fmt(wifi_status, "Attempt failed. Back on %s   %s", wifi_view.ssid, wifi_view.ip);
+    else if (wifi_view.failed) lv_label_set_text(wifi_status, "Connection failed. Check the network and password.");
+    else if (*wifi_view.ip) lv_label_set_text_fmt(wifi_status, "Connected to %s   %s", wifi_view.ssid, wifi_view.ip);
+    else if (*wifi_view.ssid) lv_label_set_text_fmt(wifi_status, "Connecting to %s...", wifi_view.ssid);
+    else lv_label_set_text(wifi_status, "Choose a 2.4 GHz network or enter its name.");
+
+    if (wifi_view.scanning) {
+        lv_label_set_text(wifi_note, "Scanning...");
+        return;
+    }
+    if (displayed_scan == wifi_view.scan_id) return;
+    displayed_scan = wifi_view.scan_id;
+    lv_obj_clean(wifi_list);
+    lv_label_set_text(wifi_note, wifi_view.scan_failed ? "Scan failed. Try again." :
+                      wifi_view.count ? "WPA2 / WPA3 networks" : "No supported networks found. Try scanning again.");
+    for (unsigned i = 0; i < wifi_view.count; ++i) {
+        const panel_wifi_network_t *network = &wifi_view.networks[i];
+        lv_obj_t *row = box(wifi_list, 0, i * 70, 644, 62, CARD, 12);
+        lv_obj_add_event_cb(row, wifi_select, LV_EVENT_CLICKED, NULL);
+        lv_obj_t *name = label(row, network->ssid, 16, 16, body_font(), TEXT);
+        lv_obj_set_width(name, px(490));
+        lv_label_set_long_mode(name, LV_LABEL_LONG_CLIP);
+        lv_obj_t *signal = label(row, "", 516, 18, small_font(), WATER);
+        lv_label_set_text_fmt(signal, "%d dBm", network->rssi);
+    }
+}
+
+static void wifi_action(lv_event_t *event)
+{
+    panel_wifi_snapshot(&wifi_view);
+    if (wifi_view.testing || wifi_view.scanning || wifi_view.unavailable) return;
+    if (lv_event_get_user_data(event)) {
+        const char *name = lv_textarea_get_text(wifi_name);
+        const char *password = lv_textarea_get_text(wifi_password);
+        if (!panel_wifi_connect(name, password)) {
+            lv_label_set_text(wifi_note, !*name || strlen(name) > 32 ? "Network name must be 1-32 bytes." :
+                              "Use 8-63 password bytes or a 64-digit hexadecimal key.");
+            return;
+        }
+        lv_textarea_set_text(wifi_password, "");
+        lv_label_set_text(wifi_note, "");
+    } else {
+        panel_wifi_scan();
+    }
+    lv_obj_add_flag(wifi_keys, LV_OBJ_FLAG_HIDDEN);
+    refresh_wifi();
+}
+
+static lv_obj_t *wifi_input(int y, const char *hint, bool password)
+{
+    lv_obj_t *input = lv_textarea_create(wifi_overlay);
+    lv_obj_set_pos(input, px(32), px(y));
+    lv_obj_set_size(input, px(656), px(64));
+    lv_textarea_set_one_line(input, true);
+    lv_textarea_set_password_mode(input, password);
+    lv_textarea_set_max_length(input, password ? 65 : 33);
+    lv_textarea_set_placeholder_text(input, hint);
+    lv_obj_set_style_text_font(input, body_font(), 0);
+    lv_obj_set_style_text_color(input, lv_color_hex(TEXT), 0);
+    lv_obj_set_style_bg_color(input, lv_color_hex(CARD), 0);
+    lv_obj_set_style_border_color(input, lv_color_hex(BORDER), 0);
+    lv_obj_add_event_cb(input, wifi_edit, LV_EVENT_CLICKED, NULL);
+    return input;
+}
+
+static void open_wifi(lv_event_t *event)
+{
+    (void)event;
+    if (wifi_overlay) return;
+    if (settings_overlay) hide_keyboard(NULL);
+    wifi_overlay = box(lv_screen_active(), 0, 0, 720, 720, BG, 0);
+    label(wifi_overlay, "Wi-Fi", 32, 22, compact ? &lv_font_montserrat_24 : &lv_font_montserrat_32, TEXT);
+    back_button(wifi_overlay, close_wifi);
+    wifi_status = label(wifi_overlay, "", 32, 78, small_font(), WATER);
+    lv_obj_set_width(wifi_status, px(656));
+    wifi_name = wifi_input(130, "Network name (SSID)", false);
+    wifi_password = wifi_input(212, "Password", true);
+    for (int i = 0; i < 2; ++i) {
+        lv_obj_t *button = box(wifi_overlay, 32 + i * 336, 292, 320, 60, i ? WATER : BORDER, 14);
+        lv_obj_add_event_cb(button, wifi_action, LV_EVENT_CLICKED, (void *)(intptr_t)i);
+        lv_obj_center(label(button, i ? "Connect" : "Scan", 0, 0, body_font(), i ? BG : TEXT));
+    }
+    wifi_note = label(wifi_overlay, "", 32, 370, small_font(), MUTED);
+    wifi_list = box(wifi_overlay, 32, 410, 656, 294, BG, 0);
+    lv_obj_add_flag(wifi_list, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_set_scroll_dir(wifi_list, LV_DIR_VER);
+    // Include the printable ASCII symbols missing from the standard LVGL keyboard.
+    static const char *const extras[] = {"1","2","3","4","5","6","7","8","9","0","^","~","|","`",""};
+    wifi_keys = box(wifi_overlay, 0, 410, 720, 310, BG, 0);
+    lv_obj_t *extra = lv_buttonmatrix_create(wifi_keys);
+    lv_buttonmatrix_set_map(extra, extras);
+    lv_obj_set_size(extra, px(720), px(60));
+    lv_obj_set_style_pad_all(extra, px(4), 0);
+    lv_obj_set_style_pad_column(extra, px(3), 0);
+    lv_obj_set_style_text_font(extra, small_font(), 0);
+    lv_obj_add_event_cb(extra, wifi_extra_key, LV_EVENT_VALUE_CHANGED, NULL);
+    wifi_keyboard = lv_keyboard_create(wifi_keys);
+    lv_obj_set_size(wifi_keyboard, px(720), px(250));
+    lv_obj_align(wifi_keyboard, LV_ALIGN_BOTTOM_MID, 0, 0);
+    lv_obj_set_style_text_font(wifi_keyboard, small_font(), 0);
+    lv_obj_add_flag(wifi_keys, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_add_event_cb(wifi_keyboard, wifi_keyboard_done, LV_EVENT_READY, NULL);
+    lv_obj_add_event_cb(wifi_keyboard, wifi_keyboard_done, LV_EVENT_CANCEL, NULL);
+    panel_wifi_snapshot(&wifi_view);
+    lv_textarea_set_text(wifi_name, wifi_view.ssid);
+    displayed_scan = wifi_view.scan_id - 1;
+    panel_wifi_scan();
+    refresh_wifi();
+}
+#endif
+
 static void open_settings(lv_event_t *event)
 {
     (void)event;
@@ -810,7 +1157,17 @@ static void open_settings(lv_event_t *event)
     lv_obj_add_flag(settings_overlay, LV_OBJ_FLAG_CLICKABLE);
     label(settings_overlay, "Settings", 32, 22,
           compact ? &lv_font_montserrat_24 : &lv_font_montserrat_32, TEXT);
+#ifdef PANEL_RADIO_UI
+    lv_obj_t *ble = box(settings_overlay, 208, 14, 166, 48, CARD, 14);
+    lv_obj_add_event_cb(ble, open_bluetooth, LV_EVENT_CLICKED, NULL);
+    lv_obj_center(label(ble, "Bluetooth", 0, 0, body_font(), TEXT));
+    lv_obj_t *wifi = box(settings_overlay, 384, 14, 96, 48, CARD, 14);
+    lv_obj_add_event_cb(wifi, open_wifi, LV_EVENT_CLICKED, NULL);
+    lv_obj_center(label(wifi, "Wi-Fi", 0, 0, body_font(), TEXT));
+    lv_obj_t *mqtt = box(settings_overlay, 490, 14, 100, 48, CARD, 14);
+#else
     lv_obj_t *mqtt = box(settings_overlay, 436, 14, 152, 48, CARD, 14);
+#endif
     lv_obj_add_flag(mqtt, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_add_event_cb(mqtt, open_mqtt_settings, LV_EVENT_CLICKED, NULL);
     lv_obj_center(label(mqtt, "MQTT", 0, 0, body_font(), TEXT));
@@ -1139,6 +1496,9 @@ static const char *operating_status(const panel_hm_snapshot_t *state, bool tank,
 
 static void refresh(lv_timer_t *timer)
 {
+#ifdef PANEL_RADIO_UI
+    refresh_wifi();
+#endif
     (void)timer;
     panel_hm_snapshot_t state;
     panel_heishamon_snapshot(panel_now_ms(), &state);
@@ -1155,6 +1515,9 @@ static void refresh(lv_timer_t *timer)
         lv_obj_set_flag(panel_count, LV_OBJ_FLAG_HIDDEN, !multiple);
     }
     refresh_sensor_options();
+#ifdef PANEL_RADIO_UI
+    refresh_bluetooth();
+#endif
     if (settings_host && powerful_threshold_value && !settings_closing) {
         panel_settings_snapshot_t settings;
         panel_settings_snapshot(&settings);
@@ -1365,6 +1728,9 @@ static void refresh(lv_timer_t *timer)
 
 static void reset_screen(void)
 {
+#ifdef PANEL_RADIO_UI
+    wifi_overlay = ble_overlay = NULL;
+#endif
     if (refresh_timer) { lv_timer_delete(refresh_timer); refresh_timer = NULL; }
     cv_overlay = cv_message = cv_command_message = cv_heating_caption = NULL;
     memset(&expanded_cv, 0, sizeof(expanded_cv));
@@ -1442,6 +1808,10 @@ void panel_gui_start(void)
     }
     refresh(NULL);
     refresh_timer = lv_timer_create(refresh, 1000, NULL);
+#ifdef PANEL_RADIO_UI
+    panel_wifi_snapshot(&wifi_view);
+    if (!wifi_view.ssid[0]) open_wifi(NULL);
+#endif
     lv_obj_remove_event_cb(screen, screen_deleted);
     lv_obj_add_event_cb(screen, screen_deleted, LV_EVENT_DELETE, NULL);
 }

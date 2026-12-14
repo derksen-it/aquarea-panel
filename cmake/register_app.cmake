@@ -7,6 +7,11 @@ list(APPEND aquarea_sources "${aquarea_main}/panel_mqtt_service.c" "${aquarea_ma
 set(aquarea_requires esp_wifi esp_netif esp_event esp_timer nvs_flash esp_system esp_hw_support mosquitto pthread)
 list(APPEND aquarea_sources "${aquarea_main}/panel_settings.c" "${aquarea_main}/panel_settings_esp.c")
 list(APPEND aquarea_requires esp_http_client mqtt)
+list(APPEND aquarea_sources "${aquarea_main}/panel_switchbot.c" "${aquarea_main}/panel_ble.c")
+list(APPEND aquarea_requires bt)
+if(IDF_TARGET STREQUAL "esp32p4")
+    list(APPEND aquarea_requires esp_hosted)
+endif()
 set(aquarea_embedded "")
 
 if(IDF_TARGET STREQUAL "esp32p4" OR IDF_TARGET STREQUAL "esp32s3")
@@ -23,6 +28,14 @@ idf_component_register(
     PRIV_REQUIRES ${aquarea_requires}
     EMBED_TXTFILES ${aquarea_embedded}
 )
+
+if(IDF_TARGET STREQUAL "esp32p4")
+    # Read the C6 capabilities from the pinned ESP-Hosted transport before starting NimBLE.
+    idf_component_get_property(hosted_dir espressif__esp_hosted COMPONENT_DIR)
+    target_include_directories(${COMPONENT_LIB} PRIVATE
+        "${hosted_dir}/host/mcu/eh_host_mcu_transport/include"
+        "${hosted_dir}/common/eh_common/include")
+endif()
 
 # Extend the pinned broker port through its existing tick hook, without editing
 # generated managed components. All publishing stays on the broker thread.

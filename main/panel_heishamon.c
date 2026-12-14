@@ -1,3 +1,7 @@
+#ifndef ESP_PLATFORM
+#define _POSIX_C_SOURCE 200809L
+#endif
+#include "panel_time.h"
 #include "panel_heishamon.h"
 
 #include <ctype.h>
@@ -235,6 +239,30 @@ void panel_room_set_powerful_threshold(int tenths)
     pthread_mutex_unlock(&mutex);
 }
 
+const char *panel_room_meter_id(const char *topic)
+{
+    static const char root[] = "sensors/switchbot_";
+    if (!topic || strncmp(topic, root, sizeof(root) - 1)) return NULL;
+    const char *id = topic + sizeof(root) - 1;
+    return strspn(id, "0123456789ABCDEF") == 12 && !strcmp(id + 12, "/temperature") ? id : NULL;
+}
+
+static void expire_meters(uint64_t now)
+{
+    for (size_t i = 0; i < room_model.count; ++i) {
+        panel_room_sensor_t *sensor = &room_model.sensors[i];
+        if (sensor->local_meter && now >= sensor->radio_ms + 60000) sensor->local_meter = false;
+        if (sensor->temperature.known && now >= sensor->temperature.updated_ms + 60000 &&
+            panel_room_meter_id(sensor->topic)) sensor->temperature.known = false;
+    }
+    if (room_model.temperature.known && now >= room_model.temperature.updated_ms + 60000 &&
+        panel_room_meter_id(room_model.selected)) {
+        room_model.temperature.known = false;
+        powerful_edit = 0;
+        ++curve_reset;
+    }
+}
+
 /* Compare the measured temperature without rounding it to display precision.
  * Subtract in integer tenths so equality is stable for decimal MQTT targets. */
 static bool exceeds_powerful_threshold(panel_hm_reading_t target)
@@ -246,6 +274,7 @@ static bool exceeds_powerful_threshold(panel_hm_reading_t target)
 
 static void target_changed(panel_hm_reading_t target, bool live_edit)
 {
+    expire_meters(panel_now_ms());
     ++room_control_revision;
     powerful_edit = powerful_start_enabled && live_edit && exceeds_powerful_threshold(target) ? room_control_revision : 0;
 }
@@ -297,6 +326,64 @@ static bool external_select(panel_room_snapshot_t *source, const char *topic, bo
 bool panel_room_select(const char *topic) { return external_select(&room_model, topic, false); }
 bool panel_target_select(const char *topic) { return external_select(&target_model, topic, true); }
 
+static panel_meter_sharing_t shared_meters;
+
+void panel_room_meter_sharing(panel_meter_sharing_t *out)
+{
+    pthread_mutex_lock(&mutex);
+    *out = shared_meters;
+    pthread_mutex_unlock(&mutex);
+}
+
+void panel_room_set_meter_sharing(const panel_meter_sharing_t *sharing)
+{
+    pthread_mutex_lock(&mutex);
+    shared_meters = sharing && sharing->count <= PANEL_ROOM_SENSOR_MAX ? *sharing : (panel_meter_sharing_t){0};
+    pthread_mutex_unlock(&mutex);
+}
+
+static bool meter_shared(const char *topic)
+{
+    const char *id = panel_room_meter_id(topic);
+    if (!id) return false;
+    for (size_t i = 0; i < shared_meters.count; ++i)
+        if (!strncmp(id, shared_meters.ids[i], 12)) return true;
+    return false;
+}
+
+/* Keep the ordinary MQTT and Meter Plus quotas independent. When the meter
+ * quota fills, make room for a saved publisher before an incidental reading. */
+static size_t discovery_slot(const panel_room_snapshot_t *source, const char *topic)
+{
+    if (source == &target_model)
+        return source->count < PANEL_ROOM_SENSOR_MAX ? source->count : SIZE_MAX;
+    bool meter = panel_room_meter_id(topic) != NULL;
+    size_t count = 0, expired = SIZE_MAX, oldest = SIZE_MAX, selected = SIZE_MAX;
+    for (size_t i = 0; i < source->count; ++i) {
+        const panel_room_sensor_t *entry = &source->sensors[i];
+        if ((panel_room_meter_id(entry->topic) != NULL) != meter) continue;
+        ++count;
+        if (!meter) continue;
+        if (!entry->temperature.known && !entry->local_meter) expired = i;
+        if (meter_shared(entry->topic)) continue;
+        if (!strcmp(entry->topic, source->selected)) {
+            selected = i;
+            continue;
+        }
+        if (oldest == SIZE_MAX || entry->temperature.updated_ms < source->sensors[oldest].temperature.updated_ms)
+            oldest = i;
+    }
+    if (expired != SIZE_MAX) return expired;
+    if (count < PANEL_ROOM_SENSOR_MAX) return source->count;
+    if (!meter) return SIZE_MAX;
+    if (meter_shared(topic) && oldest == SIZE_MAX) {
+        /* All remaining slots are shared except the selected, unshared meter.
+         * Its current value is held separately for room control. */
+        return selected;
+    }
+    return meter_shared(topic) || !strcmp(topic, source->selected) ? oldest : SIZE_MAX;
+}
+
 static bool external_receive_locked(panel_room_snapshot_t *source, const char *topic,
                                     const void *payload, size_t length, uint64_t now, bool target, bool replay)
 {
@@ -335,31 +422,80 @@ static bool external_receive_locked(panel_room_snapshot_t *source, const char *t
     while (index < source->count && strcmp(source->sensors[index].topic, topic)) ++index;
     /* Invalid new publications do not fill the discovery list. */
     if (index == source->count) {
-        if (!valid || source->count == PANEL_ROOM_SENSOR_MAX) return true;
+        if (!valid) return true;
+        index = discovery_slot(source, topic);
+        if (index == SIZE_MAX) return true;
+        if (index == source->count) ++source->count;
+        memset(&source->sensors[index], 0, sizeof(source->sensors[index]));
         strcpy(source->sensors[index].topic, topic);
-        ++source->count;
     }
     source->sensors[index].temperature = reading;
     return true;
 }
 
-static void external_snapshot(const panel_room_snapshot_t *source, panel_room_snapshot_t *snapshot)
+static panel_room_sensor_t *room_sensor(const char *topic)
 {
-    if (!snapshot) return;
+    for (size_t i = 0; i < room_model.count; ++i)
+        if (!strcmp(room_model.sensors[i].topic, topic)) return &room_model.sensors[i];
+    return NULL;
+}
+
+bool panel_room_meter_receive(const char *topic, const panel_meter_t *meter, uint64_t now)
+{
+    if (!panel_room_meter_id(topic) || !meter || meter->tenths < -500 || meter->tenths > 600 ||
+        meter->humidity > 100 || meter->battery > 100) return false;
+    char text[16];
+    snprintf(text, sizeof(text), "%.1f", meter->tenths / 10.0);
     pthread_mutex_lock(&mutex);
-    *snapshot = *source;
+    expire_meters(now);
+    external_receive_locked(&room_model, topic, text, strlen(text), now, false, false);
+    panel_room_sensor_t *sensor = room_sensor(topic);
+    if (sensor) {
+        sensor->meter = *meter;
+        sensor->radio_ms = now;
+        sensor->local_meter = true;
+    }
+    pthread_mutex_unlock(&mutex);
+    return sensor != NULL;
+}
+
+/* Forward only new direct observations, independently of the CV selection.
+ * MQTT callbacks can re-enter the model, so publish outside its mutex. */
+void panel_room_meter_publish(uint64_t now, bool (*publish)(const char *, const char *))
+{
+    pthread_mutex_lock(&mutex);
+    for (size_t i = 0; i < room_model.count; ++i) {
+        panel_room_sensor_t *sensor = &room_model.sensors[i];
+        if (!sensor->local_meter || !meter_shared(sensor->topic) || now < sensor->radio_ms || now - sensor->radio_ms > 5000 ||
+            (sensor->published_ms && (now < sensor->published_ms + 10000 ||
+                                      sensor->radio_ms <= sensor->published_ms))) continue;
+        char topic[PANEL_ROOM_TOPIC_MAX + 1], payload[16];
+        strcpy(topic, sensor->topic);
+        int tenths = sensor->meter.tenths;
+        pthread_mutex_unlock(&mutex);
+        snprintf(payload, sizeof(payload), "%.1f", tenths / 10.0);
+        bool sent = publish(topic, payload);
+        pthread_mutex_lock(&mutex);
+        if (sent && !strcmp(topic, sensor->topic)) sensor->published_ms = now;
+    }
     pthread_mutex_unlock(&mutex);
 }
 
 void panel_room_snapshot(uint64_t now, panel_room_snapshot_t *snapshot)
 {
-    (void)now; /* Publishers may report only when the temperature changes. */
-    external_snapshot(&room_model, snapshot);
+    if (!snapshot) return;
+    pthread_mutex_lock(&mutex);
+    expire_meters(now);
+    *snapshot = room_model;
+    pthread_mutex_unlock(&mutex);
 }
 
 void panel_target_snapshot(panel_room_snapshot_t *snapshot)
 {
-    external_snapshot(&target_model, snapshot);
+    if (!snapshot) return;
+    pthread_mutex_lock(&mutex);
+    *snapshot = target_model;
+    pthread_mutex_unlock(&mutex);
 }
 
 void panel_target_local(int tenths)
@@ -457,6 +593,7 @@ void panel_target_restore_local(int tenths, bool known)
 void panel_room_control_input(panel_room_control_input_t *input)
 {
     pthread_mutex_lock(&mutex);
+    expire_meters(panel_now_ms());
     input->temperature = room_model.temperature;
     input->target = *target_model.selected ? target_model.temperature : local_room_target;
     input->configuration_revision = room_control_revision;
@@ -701,6 +838,14 @@ bool panel_heishamon_receive_mqtt(const char *topic, const void *payload, size_t
         }
         pthread_mutex_unlock(&mutex); return true;
     }
+    if (panel_room_meter_id(topic)) {
+        expire_meters(now_ms);
+        panel_room_sensor_t *sensor = room_sensor(topic);
+        if (replay || (sensor && sensor->local_meter && now_ms < sensor->radio_ms + 10000)) {
+            pthread_mutex_unlock(&mutex);
+            return true;
+        }
+    }
     bool handled = external_receive_locked(&room_model, topic, payload, length, now_ms, false, replay);
     handled |= external_receive_locked(&target_model, topic, payload, length, now_ms, true, replay);
     size_t prefix_length = strlen(prefix);
@@ -892,8 +1037,21 @@ void panel_heishamon_transport_lost(void)
      * Changing the selected topic still cancels it. */
     prevention.synced = false;
     shared_target_received = false;
+    /* Losing MQTT does not disconnect the local BLE scanner. Discard only
+     * MQTT observations, retaining the original radio timestamp on fallback. */
+    expire_meters(panel_now_ms());
     room_model.temperature.known = false;
-    for (size_t i = 0; i < room_model.count; ++i) room_model.sensors[i].temperature.known = false;
+    for (size_t i = 0; i < room_model.count; ++i) {
+        panel_room_sensor_t *sensor = &room_model.sensors[i];
+        if (!sensor->local_meter) {
+            sensor->temperature.known = false;
+            continue;
+        }
+        sensor->temperature = (panel_hm_reading_t){
+            .known = true, .value = sensor->meter.tenths / 10.0f, .updated_ms = sensor->radio_ms
+        };
+        if (!strcmp(sensor->topic, room_model.selected)) room_model.temperature = sensor->temperature;
+    }
     for (size_t i = 0; i < target_model.count; ++i) target_model.sensors[i].temperature.known = false;
     model.unavailable = true;
     model.mqtt_unavailable = true;

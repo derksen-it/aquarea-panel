@@ -271,6 +271,7 @@ static void supervisor(void *argument)
         if (!server && (wifi == PANEL_WIFI_CONNECTING || wifi == PANEL_WIFI_CONNECTED)) {
             result = start_server(&server);
             if (result != ESP_OK) goto failed;
+            if (boot_confirmed) atomic_store(&upload_ready, true);
         }
         const unsigned current_ticks = atomic_load(&gui_ticks);
         if (current_ticks != previous_ticks) {
@@ -278,7 +279,8 @@ static void supervisor(void *argument)
             previous_ticks = current_ticks;
         }
         if (!boot_confirmed && now - started >= 30000 && current_ticks > 0 && now - last_gui < 5000 &&
-            (wifi == PANEL_WIFI_DISABLED || wifi == PANEL_WIFI_CONNECTED)) {
+            (wifi == PANEL_WIFI_CONNECTED ||
+             (wifi == PANEL_WIFI_SETUP && !pending_verification()))) {
             if (pending_verification()) {
                 result = esp_ota_mark_app_valid_cancel_rollback();
                 if (result != ESP_OK) goto failed;

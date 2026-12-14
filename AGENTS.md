@@ -8,8 +8,9 @@
   and scope here. Keep the same key if a UI control is added later.
 - Apply this rule to every new setting on desktop, Android, P4 and S3. If you identify
   a concrete problem with synchronizing a setting, explain the problem and ask
-  the user before deciding how to handle it. The existing MQTT broker mode
-  and address (`mqtt`) are the explicit local-only exception.
+  the user before deciding how to handle it. The MQTT broker mode
+  and address (`mqtt`), Wi-Fi credentials (`wifi`) and per-meter Bluetooth
+  publishing permissions (`ble_share`) are explicit local-only exceptions.
 - At startup, prefer each valid retained MQTT value. For a missing, empty or
   invalid value use that panel's NVS preference (desktop settings file).
   Only the master publishes fallback values to fill gaps in MQTT.
@@ -22,6 +23,59 @@
   Then accept live peer updates again. See test_delayed_echo_cannot_cancel_next_edit.
 - Use the existing broker and HeishaMon prefix. Test startup precedence,
   fallback, edits from a follower and persistence across restarts.
+
+## SwitchBot Meter Plus — December 14, 2026
+
+- Use NimBLE discovery on S3 and P4. P4 uses ESP-Hosted 3.0.10 and checks
+  the C6 BLE and HCI-over-SDIO flags after Wi-Fi initialization. Its NimBLE
+  central role supplies the ACL handler required by the hosted adapter.
+  No pairing, connection or C6 firmware update is needed by the scanner.
+  Existing local sdkconfig files with Bluetooth disabled must pick up the
+  Bluetooth options from the corresponding board defaults.
+- Decode Meter Plus service data and manufacturer data per the
+  [SwitchBot BLE meter specification](https://github.com/OpenWonderLabs/SwitchBotAPI-BLE/blob/latest/devicetypes/meter.md).
+  Pair fragments only for the same address within two seconds. Reserve 16
+  discovery slots for meters and 16 for ordinary MQTT room sensors. Both
+  use the shared `room_sensor` selection. Prioritize saved publishers when
+  meter slots fill. Remove expired rows unless shared or selected.
+  Humidity, battery and RSSI are local, volatile display data.
+- Settings → Bluetooth lists detected meters. Share is a per-panel boolean
+  for each meter, default Off. Save enabled MAC addresses as one validated
+  CSV of up to 16 uppercase 12-digit hex IDs in NVS `ble_share` (host test
+  file `.ble`). Never synchronize these permissions. Invalid data disables
+  sharing. Keep saved meters visible so sharing can be revoked out of range.
+  Use changes the existing shared `room_sensor` topic on all panels, including
+  when edited on a follower. Only one sensor can be used. Clearing Use selects
+  None. Neither action implicitly changes the other.
+- Each panel publishes only explicitly shared, directly received meters on
+  `sensors/switchbot_<12 uppercase MAC digits>/temperature` as decimal °C
+  via the existing non-retained broker path, including followers and
+  unselected meters. Never forward a received MQTT observation. Reject
+  retained replay and expire these periodic readings after 60 seconds on
+  all platforms, including control dispatch. Prefer a direct reading for
+  ten seconds to suppress echoes, then show newer live MQTT readings in
+  both the Bluetooth list and room control. On broker loss, fall back to
+  fresh direct observations without extending their lifetime. Ordinary room topics retain
+  their change-only, no-expiry behavior.
+- Run tests/test_heishamon.py, tests/test_heishamon_gui.py and
+  tests/test_mqtt_service.py for decoding, selection and distribution.
+  Physical radio reception and coexistence need separate board tests.
+
+## Touchscreen Wi-Fi setup — December 14, 2026
+
+- The user approved local-only Wi-Fi on S3 and P4. Store one `wifi` blob in
+  the `panel_settings` NVS namespace, empty by default. It contains two
+  NUL-terminated fields for SSID (1–32 bytes) and WPA2/WPA3 Personal
+  password (8–63 bytes or a 64-digit hexadecimal PSK). Never send these
+  over MQTT or include them in firmware. Desktop and Android use host networking.
+- Show setup at startup without a valid saved network and via Settings.
+  Typing has no time limit. Only Connect starts a 30-second DHCP trial.
+  Save only after receiving an IP address. On timeout restore the previous
+  network or return to offline setup. Keep MQTT waiting during setup and
+  require Wi-Fi and GUI heartbeat for pending OTA confirmation.
+- Use tests/test_wifi.py for simulated station events, NVS and retries,
+  tests/test_heishamon_gui.py for both sizes and tests/test_panel_mqtt.py
+  for broker startup. Verify scanning and reconnect on both physical radios.
 
 ## Shared preferences
 
@@ -799,14 +853,14 @@ Confirmed in two full-data publications:
 
 ## External room temperature — December 11, 2026
 
-- Settings discovers up to 16 valid `sensors/+/temperature` topics from incoming
+- Settings discovers up to 16 ordinary `sensors/+/temperature` topics from incoming
   publications on the panel's own MQTT broker. Only one nonempty location level
   matches. Choose a topic or None, then Save. A saved topic stays selectable even
   before its publisher reconnects. Discovery updates while Settings is open.
 - The shared mutex-protected current-value model accepts finite decimal room
   temperatures from -50 to +60 °C. Invalid, empty or binary readings invalidate
-  the value. Room readings have no time expiry, as explicitly requested: sensors
-  may publish only when their temperature changes. Broker loss invalidates room
+  the value. Ordinary room readings have no time expiry because sensors
+  may publish only when their temperature changes. Broker loss invalidates MQTT
   readings; HeishaMon Offline does not. Room data does not mark pump feedback live.
 - The home screen displays the chosen external measurement as `Room ... °C`;
   it does not change CV meanings, pump settings or send commands. No fallback to

@@ -4,8 +4,8 @@
 #include <stdbool.h>
 
 typedef enum {
-    PANEL_WIFI_DISABLED,
     PANEL_WIFI_STARTING,
+    PANEL_WIFI_SETUP,
     PANEL_WIFI_CONNECTING,
     PANEL_WIFI_CONNECTED,
     PANEL_WIFI_FAILED,

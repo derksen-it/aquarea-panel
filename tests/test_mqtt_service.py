@@ -46,6 +46,12 @@ int main(void) {
         if (!strcmp(line, "internal")) ok = panel_settings_save_mqtt(false, "");
         int value;
         if (!strncmp(line, "host ", 5)) ok = panel_settings_save_host(line + 5);
+        if (!strncmp(line, "share ", 6)) ok = panel_settings_share_meter(line + 6, true);
+        if (!strncmp(line, "unshare ", 8)) ok = panel_settings_share_meter(line + 8, false);
+        if (!strncmp(line, "meter ", 6)) {
+            const panel_meter_t meter = {217, 46, 88, -63};
+            ok = panel_room_meter_receive(line + 6, &meter, panel_now_ms());
+        }
         if (!strncmp(line, "sensor ", 7)) ok = panel_settings_save_room_sensor(line + 7);
         if (sscanf(line, "learn %d", &value) == 1) panel_curve_learn(200, value);
         if (sscanf(line, "curve_auto %d", &value) == 1) ok = panel_settings_save_curve_auto(value != 0);
@@ -294,6 +300,64 @@ class ServiceTests(unittest.TestCase):
 
     def feedback(self, client, topic, value):
         client.publish('service_test/' + topic, value, qos=1, retain=True).wait_for_publish(3)
+
+    def test_meter_on_internal_broker_without_selection(self):
+        service = self.start_service()
+        self.until(lambda: listening(self.local_port))
+        topic = "sensors/switchbot_112233445566/temperature"
+        _, messages = self.connect(self.local_port, topic)
+        self.assertTrue(self.command(service, "meter " + topic)["ok"])
+        with self.assertRaises(queue.Empty):
+            messages.get(timeout=1)
+        self.assertTrue(self.command(service, "share 112233445566")["ok"])
+        self.assertTrue(self.command(service, "meter " + topic)["ok"])
+        self.assertEqual(messages.get(timeout=4).payload, b"21.7")
+        self.assertFalse(self.command(service)["room_known"])
+        _, replay = self.connect(self.local_port, topic)
+        with self.assertRaises(queue.Empty):
+            replay.get(timeout=1)
+
+    def test_meter_topics_from_follower(self):
+        port = self.start_broker()
+        first = self.path
+        config = f"aquarea-settings-v1\nmqtt=external 127.0.0.1:{port}\n"
+        first.with_suffix(".conf.mqtt").write_text(config)
+        receiver = self.start_service()
+        self.until(lambda: self.command(receiver)["master"])
+        self.path = first.with_name("peer.conf")
+        self.path.with_suffix(".conf.mqtt").write_text(config)
+        peer = self.start_service()
+        self.until(lambda: self.command(peer)["master"] and not self.command(receiver)["master"])
+        topics = ["sensors/switchbot_AABBCCDDEEFF/temperature", "sensors/switchbot_112233445566/temperature"]
+        _, messages = self.connect(port, "sensors/+/temperature")
+        self.assertTrue(self.command(receiver, "sensor " + topics[0])["ok"])
+        self.until(lambda: self.path.with_suffix(".conf.room").exists() and
+                   topics[0] in self.path.with_suffix(".conf.room").read_text())
+        self.assertTrue(self.command(receiver, "share AABBCCDDEEFF")["ok"])
+        self.assertTrue(self.command(receiver, "share 112233445566")["ok"])
+        self.assertTrue(self.command(peer, "meter " + topics[1])["ok"])
+        for topic in topics:
+            self.assertTrue(self.command(receiver, "meter " + topic)["ok"])
+        received = [messages.get(timeout=4) for _ in topics]
+        self.assertEqual({m.topic for m in received}, set(topics))
+        self.assertTrue(all(m.payload == b"21.7" and not m.retain for m in received))
+        self.until(lambda: self.command(peer)["room_known"] and self.command(peer)["room"] == 21.7)
+        _, replay = self.connect(port, "sensors/+/temperature")
+        with self.assertRaises(queue.Empty):
+            replay.get(timeout=1)
+        self.assertTrue(messages.empty())
+        # Changing Use on the other panel updates the shared topic without
+        # transferring any local publishing permissions.
+        self.assertTrue(self.command(peer, "sensor " + topics[1])["ok"])
+        self.until(lambda: topics[1] in first.with_suffix(".conf.room").read_text())
+        self.assertTrue(self.command(peer, "sensor ")["ok"])
+        self.until(lambda: not self.command(receiver)["room_known"] and not self.command(peer)["room_known"])
+        self.assertIn("AABBCCDDEEFF,112233445566", first.with_suffix(".conf.ble").read_text())
+        self.assertFalse(self.path.with_suffix(".conf.ble").exists())
+        self.assertTrue(self.command(receiver, "unshare 112233445566")["ok"])
+        self.assertTrue(self.command(peer, "meter " + topics[0])["ok"])
+        with self.assertRaises(queue.Empty):
+            messages.get(timeout=1)
 
     def test_retained_host_precedes_saved_address(self):
         port = self.start_broker()

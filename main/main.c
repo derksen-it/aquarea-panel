@@ -9,6 +9,7 @@
 #include "panel_gui.h"
 #include "panel_heishamon.h"
 #include "panel_wifi.h"
+#include "panel_switchbot.h"
 #include "panel_mqtt.h"
 #include "panel_settings.h"
 #if CONFIG_AQUAREA_OTA_ENABLED
@@ -34,14 +35,15 @@ void app_main(void)
 
     ESP_ERROR_CHECK(bsp_display_lock(0) ? ESP_OK : ESP_ERR_TIMEOUT);
 
+    ESP_ERROR_CHECK(panel_wifi_start());
     panel_gui_start();
 
 #if CONFIG_AQUAREA_OTA_ENABLED
     ESP_ERROR_CHECK(lv_timer_create(gui_heartbeat, 1000, NULL) != NULL ? ESP_OK : ESP_ERR_NO_MEM);
 #endif
     bsp_display_unlock();
+    panel_switchbot_start();
 
-    ESP_ERROR_CHECK(panel_wifi_start());
     if (!panel_settings_start()) ESP_LOGE("main", "HeishaMon settings worker could not start");
     esp_err_t mqtt_result = panel_mqtt_start();
     if (mqtt_result != ESP_OK) {

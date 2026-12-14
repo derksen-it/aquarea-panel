@@ -87,6 +87,8 @@ int main(void) {
         else if (!strcmp(command, "internal")) ok = panel_settings_save_mqtt(false, "");
         else if (!strncmp(command, "listen ", 7)) ok = panel_settings_save_target_topic(command + 7);
         else if (!strncmp(command, "target ", 7)) ok = panel_settings_save_room_target(atoi(command + 7));
+        else if (!strncmp(command, "share ", 6)) ok = panel_settings_share_meter(command + 6, true);
+        else if (!strncmp(command, "unshare ", 8)) ok = panel_settings_share_meter(command + 8, false);
         else if (!strncmp(command, "room ", 5)) ok = panel_settings_save_room_sensor(command + 5);
         else if (!strncmp(command, "save ", 5)) ok = panel_settings_save_host(command + 5);
         else if (!strncmp(command, "mqtt ", 5)) {
@@ -109,6 +111,11 @@ int main(void) {
         panel_settings_snapshot(&state);
         cJSON *root = cJSON_CreateObject();
         cJSON_AddBoolToObject(root, "ok", ok);
+        panel_meter_sharing_t sharing;
+        panel_room_meter_sharing(&sharing);
+        cJSON *ids = cJSON_AddArrayToObject(root, "shared_meters");
+        for (size_t i = 0; i < sharing.count; ++i)
+            cJSON_AddItemToArray(ids, cJSON_CreateString(sharing.ids[i]));
         panel_room_control_input_t room_input;
         panel_room_control_input(&room_input);
         panel_curve_table_t table; panel_curve_snapshot(&table);
@@ -502,6 +509,20 @@ class SettingsTest(unittest.TestCase):
         for data in (b"NaN", b"205.0", b"214748364799999", b"351", b"205\x00junk"):
             Path(str(self.path) + ".target").write_bytes(b"aquarea-settings-v1\nroom_target=" + data + b"\n")
             self.assertFalse(self.command(self.probe())["target_set"])
+
+    def test_meter_sharing_is_local_and_off_by_default(self):
+        probe = self.probe()
+        self.assertEqual(self.command(probe)["shared_meters"], [])
+        self.assertFalse(self.command(probe, "share invalid")["ok"])
+        for address in ("AABBCCDDEEFF", "112233445566"):
+            self.assertTrue(self.command(probe, "share " + address)["ok"])
+        probe = self.probe()
+        self.assertEqual(self.command(probe)["shared_meters"], ["AABBCCDDEEFF", "112233445566"])
+        self.assertTrue(self.command(probe, "unshare AABBCCDDEEFF")["ok"])
+        self.assertEqual(self.command(self.probe())["shared_meters"], ["112233445566"])
+        for data in ("AABBCCDDEEFF,invalid", "AABBCCDDEEFF,", "AABBCCDDEEFF,AABBCCDDEEFF"):
+            Path(str(self.path) + ".ble").write_text("aquarea-settings-v1\nble_share=" + data + "\n")
+            self.assertEqual(self.command(self.probe())["shared_meters"], [])
 
     def test_room_sensor_persistence(self):
         probe = self.probe()

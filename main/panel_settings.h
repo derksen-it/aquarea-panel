@@ -31,6 +31,8 @@ bool panel_settings_normalize_host(const char *input, char *output, size_t capac
 bool panel_settings_mqtt_address(const char *input, char *host, size_t capacity, int *port);
 bool panel_settings_save_mqtt(bool external, const char *address);
 
+/* Local permission per Bluetooth address, independent of the shared CV selection. */
+bool panel_settings_share_meter(const char *id, bool enabled);
 /* Empty topic disables the external room temperature. */
 bool panel_settings_save_room_sensor(const char *topic);
 

@@ -10,20 +10,6 @@ config AQUAREA_OTA_ENABLED
         enables rollback for existing P4 and S3 sdkconfig files. Both boards
         use two alternating application slots and a local HTTP upload page.
 
-config AQUAREA_WIFI_SSID
-    string "Wi-Fi SSID"
-    default ""
-    help
-        Name of your 2.4 GHz Wi-Fi network. Empty disables networking; the
-        thermostat interface can still be built and started without credentials.
-
-config AQUAREA_WIFI_PASSWORD
-    string "Wi-Fi password"
-    default ""
-    help
-        WPA2/WPA3 password (8-63 bytes, or a 64-digit hexadecimal PSK).
-        This configuration is embedded in the firmware; do not commit secrets.
-
 config AQUAREA_HEISHAMON_PREFIX
     string "HeishaMon MQTT topic prefix"
     default "panasonic_heat_pump"

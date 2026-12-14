@@ -74,6 +74,7 @@ void panel_mqtt_received(const char *client, const char *topic, const void *data
 void panel_mqtt_broker_tick(void)
 {
     panel_settings_sync_tick(panel_master_can_heat(), panel_mqtt_publish_target);
+    panel_room_meter_publish(panel_now_ms(), panel_mqtt_publish);
     panel_control_broker_tick();
 }
 

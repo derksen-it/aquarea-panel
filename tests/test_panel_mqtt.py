@@ -131,18 +131,14 @@ bool panel_mqtt_publish(const char *topic, const char *payload) {
 }
 int main(int argc, char **argv) {
     assert(argc == 2);
-    if(strcmp(argv[1], "disabled") == 0) {
-        wifi = PANEL_WIFI_DISABLED;
-        assert(panel_mqtt_start() == ESP_OK);
-        assert(worker == NULL && runs == 0);
-        return 0;
-    }
+    if(strcmp(argv[1], "starting") == 0) wifi = PANEL_WIFI_STARTING;
     if(strcmp(argv[1], "allocation") == 0) {
         create_fails = 1;
         assert(panel_mqtt_start() == ESP_ERR_NO_MEM);
         assert(worker == NULL);
         create_fails = 0;
     }
+    if(strcmp(argv[1], "setup") == 0) wifi = PANEL_WIFI_SETUP;
     if(strcmp(argv[1], "waiting") == 0 || strcmp(argv[1], "wifi_failed") == 0) {
         wifi = PANEL_WIFI_CONNECTING;
         wifi_fails = strcmp(argv[1], "wifi_failed") == 0;
@@ -175,7 +171,7 @@ with tempfile.TemporaryDirectory(prefix="aquarea-mqtt-test-") as temporary:
         "-I", str(component / "mosquitto/include"),
         str(root / "main/panel_control.c"), str(root / "main/panel_mqtt.c"), str(root / "main/panel_mqtt_broker.c"), str(root / "main/panel_heishamon.c"), str(root / "tests/panel_master_stub.c"), "-lm", str(source), "-o", str(binary),
     ], check=True)
-    for scenario in ("disabled", "connected", "waiting", "wifi_failed", "allocation"):
+    for scenario in ("starting", "connected", "setup", "waiting", "wifi_failed", "allocation"):
         result = subprocess.run([str(binary), scenario], check=True, timeout=5, capture_output=True, text=True)
         if scenario == "connected":
             assert 'MQTT RX PUBLISH client="test"' in result.stderr

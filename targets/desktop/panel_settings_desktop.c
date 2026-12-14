@@ -139,6 +139,8 @@ static bool storage_save(const char *host, const char *key, const char *suffix)
 
 bool panel_settings_storage_load(char *host, size_t capacity) { return storage_load(host, capacity, "heishamon", ""); }
 bool panel_settings_storage_save(const char *host) { return storage_save(host, "heishamon", ""); }
+bool panel_settings_ble_load(char *value, size_t capacity) { return storage_load(value, capacity, "ble_share", ".ble"); }
+bool panel_settings_ble_save(const char *value) { return storage_save(value, "ble_share", ".ble"); }
 bool panel_settings_room_load(char *topic, size_t capacity) { return storage_load(topic, capacity, "room_sensor", ".room"); }
 bool panel_settings_room_save(const char *topic) { return storage_save(topic, "room_sensor", ".room"); }
 

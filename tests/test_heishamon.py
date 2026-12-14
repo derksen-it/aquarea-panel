@@ -17,6 +17,15 @@ with tempfile.TemporaryDirectory(prefix="aquarea-heishamon-") as temporary:
     ], check=True)
     subprocess.run([str(binary)], check=True, timeout=10)
 
+    subprocess.run([
+        *shlex.split(os.environ.get("HOST_CC", "cc")),
+        "-std=c11", "-Wall", "-Wextra", "-Werror", "-pthread",
+        "-I", str(root / "main"), str(root / "main/panel_heishamon.c"),
+        str(root / "main/panel_switchbot.c"), str(root / "tests/test_switchbot.c"),
+        "-lm", "-o", str(binary),
+    ], check=True)
+    subprocess.run([str(binary)], check=True, timeout=10)
+
     # Model a sleeping tablet without requiring an Android device. The regular
     # monotonic clock stands still while the boot clock advances ten minutes.
     source = Path(temporary) / "suspend.c"

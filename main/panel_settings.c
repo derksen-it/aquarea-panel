@@ -359,8 +359,70 @@ void panel_settings_sync_tick(bool master, bool (*publish)(const char *, const c
     pthread_mutex_unlock(&sync_mutex);
 }
 
+/* Local opt-in only. A damaged or incomplete list must never enable sharing. */
+static bool valid_meter_id(const char *id)
+{
+    return id && strlen(id) == 12 && strspn(id, "0123456789ABCDEF") == 12;
+}
+
+static void load_meter_sharing(void)
+{
+    char text[PANEL_ROOM_SENSOR_MAX * 13] = "";
+    panel_meter_sharing_t sharing = {0};
+    if (panel_settings_ble_load(text, sizeof(text)) && *text) {
+        char *id = text;
+        for (;;) {
+            char *next = strchr(id, ',');
+            if (next) *next++ = 0;
+            if (!valid_meter_id(id) || sharing.count == PANEL_ROOM_SENSOR_MAX) {
+                sharing.count = 0;
+                break;
+            }
+            size_t i = 0;
+            while (i < sharing.count && strcmp(sharing.ids[i], id)) ++i;
+            if (i != sharing.count) { sharing.count = 0; break; }
+            strcpy(sharing.ids[sharing.count++], id);
+            if (!next) break;
+            id = next;
+        }
+    }
+    panel_room_set_meter_sharing(&sharing);
+}
+
+bool panel_settings_share_meter(const char *id, bool enabled)
+{
+    if (!valid_meter_id(id)) return false;
+    pthread_mutex_lock(&preference_mutex);
+    panel_meter_sharing_t sharing;
+    panel_room_meter_sharing(&sharing);
+    size_t i = 0;
+    while (i < sharing.count && strcmp(sharing.ids[i], id)) ++i;
+    bool ok = true;
+    if ((i < sharing.count) != enabled) {
+        if (enabled && sharing.count == PANEL_ROOM_SENSOR_MAX) {
+            pthread_mutex_unlock(&preference_mutex);
+            return false;
+        }
+        if (enabled) strcpy(sharing.ids[sharing.count++], id);
+        else {
+            --sharing.count;
+            if (i != sharing.count) strcpy(sharing.ids[i], sharing.ids[sharing.count]);
+        }
+        char text[PANEL_ROOM_SENSOR_MAX * 13] = "";
+        for (size_t j = 0; j < sharing.count; ++j) {
+            if (j) strcat(text, ",");
+            strcat(text, sharing.ids[j]);
+        }
+        ok = panel_settings_ble_save(text);
+        if (ok) panel_room_set_meter_sharing(&sharing);
+    }
+    pthread_mutex_unlock(&preference_mutex);
+    return ok;
+}
+
 void panel_settings_init(void)
 {
+    load_meter_sharing();
     int threshold = load_threshold(POWERFUL, panel_settings_powerful_load, PANEL_POWERFUL_THRESHOLD_DEFAULT);
     int stop = load_threshold(POWERFUL_STOP, panel_settings_powerful_stop_load, PANEL_POWERFUL_STOP_DEFAULT);
     int saved_margin = load_threshold(CV_MARGIN, panel_settings_cv_margin_load, 0);

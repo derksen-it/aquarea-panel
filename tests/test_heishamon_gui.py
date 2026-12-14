@@ -31,7 +31,7 @@ with tempfile.TemporaryDirectory(prefix="aquarea-live-gui-") as temporary:
     binary = Path(temporary) / "test_gui"
     subprocess.run([
         *shlex.split(os.environ.get("HOST_CC", "cc")),
-        "-std=c99", "-Wall", "-Wextra", "-Werror", "-pthread",
+        "-std=c99", "-DPANEL_WIFI_UI_TEST", "-Wall", "-Wextra", "-Werror", "-pthread",
         f'-DLV_CONF_PATH="{root / "targets/desktop/lv_conf.h"}"', "-DLV_KCONFIG_IGNORE",
         "-I", str(root / "main"), "-I", str(desktop / "_deps/lvgl-src"),
         str(root / "tests/test_heishamon_gui.c"), str(root / "main/panel_gui.c"),
@@ -46,13 +46,15 @@ with tempfile.TemporaryDirectory(prefix="aquarea-live-gui-") as temporary:
         try:
             for size in (720, 480):
                 arguments = [str(binary), str(size)]
-                settings_screenshot = ""
+                settings_screenshot = wifi_screenshot = ""
                 if os.environ.get("AQUAREA_TEST_SCREENSHOTS"):
                     arguments.append(str(Path(os.environ["AQUAREA_TEST_SCREENSHOTS"]) / f"details-{size}.bmp"))
+                    wifi_screenshot = str(Path(os.environ["AQUAREA_TEST_SCREENSHOTS"]) / f"wifi-{size}.bmp")
                     settings_screenshot = str(Path(os.environ["AQUAREA_TEST_SCREENSHOTS"]) / f"settings-{size}.bmp")
                 subprocess.run(arguments, check=True, timeout=35,
                                env=dict(os.environ, SDL_VIDEODRIVER="dummy", SDL_RENDER_DRIVER="software",
                                         AQUAREA_TEST_HEISHAMON_HOST=f"127.0.0.1:{server.server_port}",
+                                        AQUAREA_WIFI_SCREENSHOT=wifi_screenshot,
                                         AQUAREA_SETTINGS_SCREENSHOT=settings_screenshot,
                                         AQUAREA_SETTINGS_FILE=str(Path(temporary) / f"settings-{size}.conf")))
             assert requests.count("/json") == 2, requests

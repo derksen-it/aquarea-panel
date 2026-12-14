@@ -126,24 +126,9 @@ For the S3, use `profile=s3` instead. Keep using the same terminal for the
 following steps.
 
 ESP-IDF downloads the Waveshare board support package automatically for
-either profile. If you skip Wi-Fi setup, go straight to step 5.
+either profile. You will set up Wi-Fi on the panel after installation.
 
-## 4. Set up Wi-Fi (optional)
-
-If you want Wi-Fi, open the settings:
-
-```bash
-idf.py -C "targets/$profile" -B "$PWD/build/$profile" menuconfig
-```
-
-Open **Aquarea Panel**, enter your **Wi-Fi SSID** and **Wi-Fi password**, then
-save and exit. Use a 2.4 GHz WPA2/WPA3 network.
-
-You can leave the SSID empty to build and run the thermostat interface without Wi-Fi.
-Your Wi-Fi details are saved locally for the selected board and included in its
-firmware. Do not share a firmware file containing your personal credentials.
-
-## 5. Build the firmware
+## 4. Build the firmware
 
 ```bash
 ./build.sh "$profile"
@@ -199,6 +184,22 @@ Both profiles compile successfully on macOS. Display, touch, and networking
 still need physical board validation; a successful build does not prove that
 those features work on your hardware.
 
+## Set up Wi-Fi on the panel
+
+The S3 and P4 open **Wi-Fi** automatically when no network is saved.
+Tap **Back** to use the panel offline. You can return via **Settings → Wi-Fi**.
+
+1. Select your 2.4 GHz WPA2/WPA3 Personal network or type its name.
+   The list shows signal strength in dBm. Tap **Scan** to refresh it.
+2. Enter the password on the touchscreen. Take as long as you need.
+3. Tap **Connect**. The panel waits up to 30 seconds for an IP address.
+   Once connected, it shows the address and saves the network on this panel.
+   Tap **Back** to leave the screen.
+
+If the attempt fails, the panel retries the previously saved network, if any.
+It also reconnects automatically after a connection loss. Each panel keeps
+its own Wi-Fi details across restarts and normal firmware updates.
+
 ## S3 OTA partition layout
 
 The S3 uses two alternating OTA slots and **1 MiB of reserved SPIFFS storage**.
@@ -222,6 +223,35 @@ firmware. First USB installation has no previous OTA image to roll back to.
 
 SPIFFS remains reserved and unused; it is not history storage. This change does
 not add historical logging, energy integration, or a database.
+
+## Use a SwitchBot Meter Plus
+
+The S3 and P4 scan automatically for nearby SwitchBot Meter Plus sensors.
+No pairing or SwitchBot Hub is needed. The P4 requires C6 firmware that
+reports BLE over SDIO. If that capability is missing, the P4 can still
+receive temperatures via MQTT from another panel.
+
+Open **Settings → Bluetooth** to see meters found locally or through MQTT.
+Each row shows the sensor's Bluetooth address and temperature. Direct reception
+also shows humidity (RH), battery level (Bat) and signal strength in dBm.
+
+- **Share** publishes the temperature via MQTT from this panel. It is off
+  by default and saved locally for each meter. Check it on just one panel
+  in Bluetooth range of that meter. You can share several meters.
+- **Use** selects one meter as the room temperature sensor on all panels
+  sharing the broker and HeishaMon prefix. It updates **Room temperature
+  sensor** in Settings. Uncheck it to select **None**. The Share checkboxes
+  stay unchanged.
+
+For panels outside Bluetooth range, enable **Share** on a panel that receives
+the meter directly. For example, a meter with address `AA:BB:CC:DD:EE:FF`
+publishes `21.7` for 21.7 °C on `sensors/switchbot_AABBCCDDEEFF/temperature`.
+The panel publishes at most once every 10 seconds per shared meter.
+Measurements are live and are never retained.
+After 60 seconds without fresh data the temperature becomes unknown and
+automatic room control waits for a new reading. The meter then disappears
+from the list unless **Share** or **Use** is checked. If MQTT disconnects,
+a direct Bluetooth reading remains valid for up to 60 seconds from reception.
 
 ## Connect HeishaMon to the panel
 
@@ -265,8 +295,9 @@ a two-second heartbeat. Losing broker connectivity disables CV switching.
 
 ### Shared settings
 
-Each panel keeps its own MQTT broker mode and address. The other twelve
-settings are shared under `aquarea_panel/<prefix>/` on that broker.
+Each panel keeps its own Wi-Fi credentials, MQTT broker mode and address,
+and Bluetooth **Share** checkboxes. Panels share the settings below under
+`aquarea_panel/<prefix>/` on that broker.
 
 | Topic suffix | Value |
 |---|---|
@@ -287,7 +318,7 @@ settings are shared under `aquarea_panel/<prefix>/` on that broker.
 At startup, each valid retained value takes precedence over the local copy.
 If a value is missing, empty or invalid, the panel uses its saved preference.
 After two seconds the master fills any gaps with available values.
-You can change visible settings on any panel. It saves the change locally and
+You can change visible shared settings on any panel. It saves the change locally and
 publishes it as a retained message. Other panels save the change too.
 Use `None` to explicitly clear a sensor selection or the HTTP address.
 
@@ -701,8 +732,7 @@ if your distribution uses a different group or the port does not appear.
 
 Yes. Install ESP-IDF's tools separately on each computer. Share the source files,
 configuration defaults, and `dependencies.lock` files, but keep `build/`,
-`managed_components/`, and local `sdkconfig` files separate. Set up Wi-Fi
-on each computer as needed.
+`managed_components/`, and local `sdkconfig` files separate.
 
 ## License and credits
 
