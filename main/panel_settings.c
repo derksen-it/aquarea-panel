@@ -619,6 +619,7 @@ bool panel_settings_save_mqtt(bool external, const char *address)
     bool changed = state.mqtt_external != external || (external && strcmp(state.mqtt_address, normalized));
     state.broker_configured = true;
     state.mqtt_external = external;
+    if (!external) awaiting_host = false;
     strcpy(state.mqtt_address, normalized);
     if (changed) {
         ++state.mqtt_revision;

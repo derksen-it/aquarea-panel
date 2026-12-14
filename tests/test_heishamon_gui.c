@@ -407,11 +407,14 @@ int main(int argc, char **argv)
         assert(panel_settings_save_host(installer_host));
         assert(panel_settings_start());
         panel_hm_snapshot_t settings;
-        for (int attempt = 0; attempt < 100; ++attempt) {
+        // Wait for the complete HTTP refresh, including the individual TOP111 request.
+        const uint64_t deadline = panel_now_ms() + 5000;
+        do {
             panel_heishamon_snapshot(panel_now_ms(), &settings);
             if (settings.fields[PANEL_HM_ZONE_SENSOR].known && settings.http_status == PANEL_HM_LIVE) break;
             SDL_Delay(20);
-        }
+        } while (panel_now_ms() < deadline);
+        assert(settings.http_status == PANEL_HM_LIVE);
         assert(settings.fields[PANEL_HM_ZONE_SENSOR].known && settings.fields[PANEL_HM_ZONE_SENSOR].value == 0);
         panel_settings_stop();
         refresh();

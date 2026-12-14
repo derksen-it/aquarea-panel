@@ -312,6 +312,18 @@ class SettingsTest(unittest.TestCase):
         self.assertTrue(self.command(interrupted, "internal")["ok"])
         self.assertTrue(self.command(self.probe())["broker_configured"])
 
+    def test_internal_broker_cancels_external_host_wait(self):
+        server = self.server()
+        original = self.probe()
+        self.assertTrue(self.command(original, "save " + server.host)["ok"])
+        self.assertTrue(self.command(original, "external broker.local")["ok"])
+        restored = self.probe()
+        self.assertTrue(self.command(restored)["mqtt_external"])
+        self.assertTrue(self.command(restored, "internal")["ok"])
+        self.assertTrue(self.command(restored, "start")["ok"])
+        # The first GET must start before the external broker's two-second replay window ends.
+        self.assertTrue(server.arrived.wait(1.5), "Still waiting for the previous external broker")
+
     def test_mqtt_mode_address_validation_and_persistence(self):
         probe = self.probe()
         original = self.command(probe)
