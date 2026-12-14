@@ -87,6 +87,11 @@ int main(void)
     assert(room.sensors[1].meter.battery == 83 && room.sensors[0].meter.tenths == 222);
     panel_room_meter_publish(now + 62004, publish);
     assert(sent == 3); /* The second meter stays private. */
+    /* A complete report takes precedence over an older unpaired fragment. */
+    assert(!panel_switchbot_report(other, -50, report, 19, now + 62005));
+    assert(panel_switchbot_report(other, -50, legacy, sizeof(legacy), now + 62006));
+    panel_room_snapshot(now + 62006, &room);
+    assert(room.sensors[1].meter.tenths == -53 && room.sensors[1].meter.humidity == 67);
     sharing.count = 0;
     panel_room_set_meter_sharing(&sharing);
     assert(panel_switchbot_report(mac, -50, report, sizeof(report), now + 74000));

@@ -89,12 +89,16 @@ static void test_freshness(void)
     receive("LWT", "Online", 20005);
     panel_heishamon_snapshot(20005, &state);
     assert(!state.fields[PANEL_HM_FLOW_TEMP].known); // No cached values revived.
+    assert(state.mqtt_status == PANEL_HM_WAITING && state.status == PANEL_HM_WAITING);
     receive("main/Main_Outlet_Temp", "35", 20006);
     panel_heishamon_snapshot(20006, &state);
     assert(state.fields[PANEL_HM_FLOW_TEMP].known);
     panel_heishamon_transport_lost();
     panel_heishamon_snapshot(20007, &state);
     assert(state.status == PANEL_HM_UNAVAILABLE && !state.fields[PANEL_HM_FLOW_TEMP].known);
+    receive("LWT", "Online", 20008);
+    panel_heishamon_snapshot(20008, &state);
+    assert(state.mqtt_status == PANEL_HM_WAITING && state.status == PANEL_HM_WAITING);
     receive("main/Error", "H72", 20008);
     panel_heishamon_snapshot(20008, &state);
     assert(state.error_known && !strcmp(state.error, "H72"));
@@ -322,6 +326,8 @@ static void test_independent_connections(void)
     panel_heishamon_snapshot(108, &state);
     assert(state.fields[PANEL_HM_FLOW_TEMP].value == 33); // HTTP cannot clear MQTT Offline.
     receive("LWT", "Online", 109);
+    panel_heishamon_snapshot(109, &state);
+    assert(state.mqtt_status == PANEL_HM_WAITING && state.status == PANEL_HM_LIVE);
     receive("main/Main_Outlet_Temp", "34", 110);
     panel_heishamon_transport_lost();
     panel_heishamon_snapshot(111, &state);

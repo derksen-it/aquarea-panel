@@ -13,9 +13,15 @@ requests = []
 class InstallerHandler(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         requests.append(self.path)
+        if self.path == "/json" and self.server.fail_once:
+            self.server.fail_once = False
+            self.send_error(503)
+            return
         body = b'{"Topic":"TOP111","Name":"Z1_Sensor_Settings","Value":0,"Description":"Water Temperature"}'
         if self.path == "/json": body = b'{"heatpump":[]}'
-        self.send_response(200 if self.path in ("/json", "/json?topic=TOP111") else 404)
+        if self.path == "/getsettings":
+            body = self.server.brokers.pop(0)
+        self.send_response(200 if self.path in ("/json", "/json?topic=TOP111", "/getsettings") else 404)
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
@@ -45,19 +51,27 @@ with tempfile.TemporaryDirectory(prefix="aquarea-live-gui-") as temporary:
         threading.Thread(target=server.serve_forever, daemon=True).start()
         try:
             for size in (720, 480):
+                server.fail_once = True
+                server.brokers = [
+                    b'{"mqtt_server":"192.0.2.44","mqtt_port":"1884","mqtt_tls_enabled":"disabled"}',
+                    b'{"mqtt_server":"invalid/path","mqtt_port":"1883"}',
+                    b'{"mqtt_server":"tls.local","mqtt_tls_enabled":"enabled"}',
+                    b'{"mqtt_server":"broker.local","mqtt_port":1883}',
+                ]
                 arguments = [str(binary), str(size)]
                 settings_screenshot = wifi_screenshot = ""
                 if os.environ.get("AQUAREA_TEST_SCREENSHOTS"):
                     arguments.append(str(Path(os.environ["AQUAREA_TEST_SCREENSHOTS"]) / f"details-{size}.bmp"))
                     wifi_screenshot = str(Path(os.environ["AQUAREA_TEST_SCREENSHOTS"]) / f"wifi-{size}.bmp")
                     settings_screenshot = str(Path(os.environ["AQUAREA_TEST_SCREENSHOTS"]) / f"settings-{size}.bmp")
-                subprocess.run(arguments, check=True, timeout=35,
+                subprocess.run(arguments, check=True, timeout=45,
                                env=dict(os.environ, SDL_VIDEODRIVER="dummy", SDL_RENDER_DRIVER="software",
                                         AQUAREA_TEST_HEISHAMON_HOST=f"127.0.0.1:{server.server_port}",
                                         AQUAREA_WIFI_SCREENSHOT=wifi_screenshot,
                                         AQUAREA_SETTINGS_SCREENSHOT=settings_screenshot,
                                         AQUAREA_SETTINGS_FILE=str(Path(temporary) / f"settings-{size}.conf")))
-            assert requests.count("/json") == 2, requests
-            assert requests.count("/json?topic=TOP111") == 2, requests
+            assert requests.count("/getsettings") == 8, requests
+            assert requests.count("/json") == 6, requests
+            assert requests.count("/json?topic=TOP111") == 4, requests
         finally:
             server.shutdown()

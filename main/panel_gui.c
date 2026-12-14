@@ -46,6 +46,13 @@ static lv_obj_t *powerful_threshold_value, *powerful_stop_value;
 static char displayed_host[PANEL_SETTINGS_HOST_MAX + 1];
 static bool tank_control_save_failed;
 static bool settings_closing, mqtt_closing;
+#ifdef PANEL_RADIO_UI
+static bool setup_active, checking_host, importing_broker;
+static lv_obj_t *wifi_next;
+static void setup_finish(lv_event_t *event);
+#else
+#define setup_active false
+#endif
 static lv_obj_t *mqtt_overlay, *mqtt_mode, *mqtt_address, *mqtt_address_label;
 static lv_obj_t *mqtt_message, *mqtt_keyboard, *mqtt_description;
 static lv_obj_t *settings_icon, *details_icon, *panel_count;
@@ -518,22 +525,100 @@ static void hide_keyboard(lv_event_t *event)
     if (settings_keyboard) lv_obj_add_flag(settings_keyboard, LV_OBJ_FLAG_HIDDEN);
 }
 
-static void edit_host(lv_event_t *event)
+static void address_layout(lv_obj_t *keyboard, bool ip)
 {
-    (void)event;
-    if (settings_keyboard) {
-        lv_keyboard_set_textarea(settings_keyboard, settings_host);
-        lv_obj_remove_flag(settings_keyboard, LV_OBJ_FLAG_HIDDEN);
-    }
+    lv_keyboard_set_mode(keyboard, ip ? LV_KEYBOARD_MODE_USER_1 : LV_KEYBOARD_MODE_USER_2);
+    const lv_font_t *large = compact ? &lv_font_montserrat_24 : &lv_font_montserrat_32;
+    lv_obj_set_style_text_font(keyboard, ip ? large : body_font(), 0);
+}
+
+static void address_key(lv_event_t *event)
+{
+    lv_obj_t *keyboard = lv_event_get_current_target(event);
+    uint32_t index = lv_buttonmatrix_get_selected_button(keyboard);
+    if (index == LV_BUTTONMATRIX_BUTTON_NONE) return;
+    const char *key = lv_buttonmatrix_get_button_text(keyboard, index);
+    if (!key) return;
+    if (!strcmp(key, "1#")) address_layout(keyboard, true);
+    else if (!strcmp(key, "abc")) address_layout(keyboard, false);
+    else if (!strcmp(key, "ABC")) lv_keyboard_set_mode(keyboard, LV_KEYBOARD_MODE_USER_3);
+    else lv_keyboard_def_event_cb(event);
+}
+
+static void edit_address(lv_event_t *event)
+{
+    lv_obj_t *keyboard = lv_event_get_user_data(event);
+    // Keep a manual layout choice when tapping to reposition the cursor.
+    if (!lv_obj_has_flag(keyboard, LV_OBJ_FLAG_HIDDEN)) return;
+    const char *text = lv_textarea_get_text(lv_keyboard_get_textarea(keyboard));
+    address_layout(keyboard, text[0] == '[' || text[strspn(text, "0123456789.:")] == 0);
+    lv_obj_remove_flag(keyboard, LV_OBJ_FLAG_HIDDEN);
+}
+
+static lv_obj_t *address_keyboard(lv_obj_t *parent, lv_obj_t *input, lv_event_cb_t done)
+{
+    // LVGL shares maps across keyboards. Leave the built-in Wi-Fi layouts intact.
+    static const char *const ip[] = {
+        "1", "2", "3", LV_SYMBOL_BACKSPACE, "\n",
+        "4", "5", "6", "abc", "\n",
+        "7", "8", "9", LV_SYMBOL_CLOSE, "\n",
+        ".", "0", ":", LV_SYMBOL_OK, ""
+    };
+    static const char *const host[] = {
+        "1", "2", "3", "4", "5", "6", "7", "8", "9", "0", "\n",
+        "q", "w", "e", "r", "t", "y", "u", "i", "o", "p", "\n",
+        "a", "s", "d", "f", "g", "h", "j", "k", "l", LV_SYMBOL_BACKSPACE, "\n",
+        "z", "x", "c", "v", "b", "n", "m", "-", ".", ":", "\n",
+        "1#", "ABC", "[", "]", LV_SYMBOL_LEFT, LV_SYMBOL_RIGHT, LV_SYMBOL_CLOSE, LV_SYMBOL_OK, ""
+    };
+    static const char *const host_upper[] = {
+        "1", "2", "3", "4", "5", "6", "7", "8", "9", "0", "\n",
+        "Q", "W", "E", "R", "T", "Y", "U", "I", "O", "P", "\n",
+        "A", "S", "D", "F", "G", "H", "J", "K", "L", LV_SYMBOL_BACKSPACE, "\n",
+        "Z", "X", "C", "V", "B", "N", "M", "-", ".", ":", "\n",
+        "1#", "abc", "[", "]", LV_SYMBOL_LEFT, LV_SYMBOL_RIGHT, LV_SYMBOL_CLOSE, LV_SYMBOL_OK, ""
+    };
+    enum { action = LV_BUTTONMATRIX_CTRL_CHECKED | LV_BUTTONMATRIX_CTRL_NO_REPEAT };
+    static const lv_buttonmatrix_ctrl_t ip_ctrl[] = {
+        1, 1, 1, LV_BUTTONMATRIX_CTRL_CHECKED | 1,
+        1, 1, 1, action | 1,
+        1, 1, 1, action | 1,
+        1, 1, 1, action | 1
+    };
+    static const lv_buttonmatrix_ctrl_t host_ctrl[] = {
+        1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+        1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+        1, 1, 1, 1, 1, 1, 1, 1, 1, LV_BUTTONMATRIX_CTRL_CHECKED | 1,
+        1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+        action | 1, action | 2, 1, 1, 1, 1, action | 1, action | 2
+    };
+    lv_obj_t *keyboard = lv_keyboard_create(parent);
+    lv_obj_set_size(keyboard, px(720), px(310));
+    lv_obj_align(keyboard, LV_ALIGN_BOTTOM_MID, 0, 0);
+    lv_keyboard_set_textarea(keyboard, input);
+    lv_keyboard_set_map(keyboard, LV_KEYBOARD_MODE_USER_1, ip, ip_ctrl);
+    lv_keyboard_set_map(keyboard, LV_KEYBOARD_MODE_USER_2, host, host_ctrl);
+    lv_keyboard_set_map(keyboard, LV_KEYBOARD_MODE_USER_3, host_upper, host_ctrl);
+    lv_obj_remove_event_cb(keyboard, lv_keyboard_def_event_cb);
+    lv_obj_add_event_cb(keyboard, address_key, LV_EVENT_VALUE_CHANGED, NULL);
+    lv_obj_add_event_cb(keyboard, done, LV_EVENT_READY, NULL);
+    lv_obj_add_event_cb(keyboard, done, LV_EVENT_CANCEL, NULL);
+    lv_obj_add_flag(keyboard, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_add_event_cb(input, edit_address, LV_EVENT_FOCUSED, keyboard);
+    lv_obj_add_event_cb(input, edit_address, LV_EVENT_CLICKED, keyboard);
+    return keyboard;
 }
 
 static void host_changed(lv_event_t *event)
 {
+#ifdef PANEL_RADIO_UI
+    checking_host = false;
+#endif
     (void)event;
     if (settings_message) lv_obj_add_flag(settings_message, LV_OBJ_FLAG_HIDDEN);
 }
 
-static void show_settings_error(const char *text)
+static void show_settings_message(const char *text)
 {
     lv_label_set_text(settings_message, text);
     lv_obj_remove_flag(settings_message, LV_OBJ_FLAG_HIDDEN);
@@ -544,14 +629,14 @@ static bool store_host(void)
 {
     char normalized[PANEL_SETTINGS_HOST_MAX + 1];
     if (!panel_settings_normalize_host(lv_textarea_get_text(settings_host), normalized, sizeof(normalized))) {
-        show_settings_error("Enter an IP address or hostname, optionally with :port");
+        show_settings_message("Enter an IP address or hostname, optionally with :port");
         return false;
     }
     panel_settings_snapshot_t saved;
     panel_settings_snapshot(&saved);
     if (!strcmp(normalized, displayed_host)) strcpy(normalized, saved.host);
     if (strcmp(normalized, saved.host) && !panel_settings_save_host(normalized)) {
-        show_settings_error("Cannot save settings; check storage and try again");
+        show_settings_message("Cannot save settings; check storage and try again");
         return false;
     }
     strcpy(displayed_host, normalized);
@@ -590,7 +675,7 @@ static void selection_changed(lv_event_t *event)
         unsigned selected = lv_dropdown_get_selected(settings_target);
         ok = selected < target_option_count && panel_settings_save_target_topic(target_options[selected]);
     }
-    if (!ok) show_settings_error("Cannot save setting; check storage and try again");
+    if (!ok) show_settings_message("Cannot save setting; check storage and try again");
     else host_changed(NULL);
     hide_keyboard(NULL);
 }
@@ -615,17 +700,13 @@ static void mqtt_hide_keyboard(lv_event_t *event)
     if (mqtt_keyboard) lv_obj_add_flag(mqtt_keyboard, LV_OBJ_FLAG_HIDDEN);
 }
 
-static void mqtt_edit_address(lv_event_t *event)
-{
-    (void)event;
-    lv_keyboard_set_textarea(mqtt_keyboard, mqtt_address);
-    lv_obj_remove_flag(mqtt_keyboard, LV_OBJ_FLAG_HIDDEN);
-}
-
 static bool mqtt_store(void);
 
 static void mqtt_mode_changed(lv_event_t *event)
 {
+#ifdef PANEL_RADIO_UI
+    importing_broker = false;
+#endif
     (void)event;
     bool external = !mqtt_mode || lv_dropdown_get_selected(mqtt_mode) == 1;
     if (external) {
@@ -640,7 +721,7 @@ static void mqtt_mode_changed(lv_event_t *event)
                       "HeishaMon connects directly to this panel.");
     lv_label_set_text(mqtt_message, "");
     mqtt_hide_keyboard(NULL);
-    if (event) mqtt_store();
+    if (event && !setup_active) mqtt_store();
 }
 
 static bool mqtt_store(void)
@@ -659,9 +740,14 @@ static bool mqtt_store(void)
     panel_settings_snapshot_t previous;
     panel_settings_snapshot(&previous);
     char normalized[PANEL_SETTINGS_HOST_MAX + 1] = "";
-    if (valid_address)
-        snprintf(normalized, sizeof(normalized), strchr(host, ':') ? "[%s]:%d" : "%s:%d", host, port);
-    if ((external != previous.mqtt_external || strcmp(normalized, previous.mqtt_address)) &&
+    if (valid_address) {
+        int length = snprintf(normalized, sizeof(normalized), strchr(host, ':') ? "[%s]:%d" : "%s:%d", host, port);
+        if (length < 0 || (size_t)length >= sizeof(normalized)) {
+            lv_label_set_text(mqtt_message, "Broker address including port is too long");
+            return false;
+        }
+    }
+    if ((setup_active || external != previous.mqtt_external || strcmp(normalized, previous.mqtt_address)) &&
         !panel_settings_save_mqtt(external, address)) {
         lv_label_set_text(mqtt_message, "Cannot save MQTT settings; check storage and try again");
         return false;
@@ -675,6 +761,9 @@ static bool mqtt_store(void)
 
 static void mqtt_address_changed(lv_event_t *event)
 {
+#ifdef PANEL_RADIO_UI
+    importing_broker = false;
+#endif
     (void)event;
     lv_label_set_text(mqtt_message, "");
 }
@@ -682,7 +771,7 @@ static void mqtt_address_changed(lv_event_t *event)
 static void mqtt_address_finished(lv_event_t *event)
 {
     (void)event;
-    if (mqtt_address && !mqtt_closing && mqtt_store() && lv_event_get_code(event) == LV_EVENT_READY)
+    if (mqtt_address && !mqtt_closing && (setup_active || mqtt_store()) && lv_event_get_code(event) == LV_EVENT_READY)
         mqtt_hide_keyboard(NULL);
 }
 
@@ -694,14 +783,17 @@ static void mqtt_keyboard_done(lv_event_t *event)
         if (mqtt_mode) lv_dropdown_set_selected(mqtt_mode, saved.mqtt_external ? 1 : 0);
         lv_textarea_set_text(mqtt_address, saved.mqtt_address);
         mqtt_mode_changed(NULL);
-    } else if (!mqtt_store()) return;
+    } else if (!setup_active && !mqtt_store()) return;
     mqtt_hide_keyboard(NULL);
 }
 
 static void mqtt_leave(lv_event_t *event)
 {
     (void)event;
-    if (!mqtt_store()) return;
+    if (!setup_active && !mqtt_store()) return;
+#ifdef PANEL_RADIO_UI
+    importing_broker = false;
+#endif
     mqtt_closing = true;
     if (mqtt_overlay) lv_obj_delete(mqtt_overlay);
     mqtt_overlay = mqtt_mode = mqtt_address = mqtt_address_label = NULL;
@@ -709,10 +801,45 @@ static void mqtt_leave(lv_event_t *event)
     mqtt_closing = false;
 }
 
+#ifdef PANEL_RADIO_UI
+static void import_broker(lv_event_t *event)
+{
+    (void)event;
+    if (importing_broker) return;
+    mqtt_hide_keyboard(NULL);
+    importing_broker = true;
+    lv_label_set_text(mqtt_message, "Reading broker from HeishaMon...");
+    panel_settings_request_broker();
+}
+
+static void refresh_broker_import(void)
+{
+    char address[PANEL_SETTINGS_HOST_MAX + 1];
+    if (!panel_settings_broker_result(address, sizeof(address))) return;
+    importing_broker = false;
+    if (!*address) {
+        lv_label_set_text(mqtt_message, "No usable broker found. Enter the address manually.");
+        return;
+    }
+    lv_dropdown_set_selected(mqtt_mode, 1);
+    lv_textarea_set_text(mqtt_address, address);
+    mqtt_mode_changed(NULL);
+}
+
+static lv_obj_t *setup_button(lv_obj_t *parent, const char *text, int x, int y, int width, lv_event_cb_t action)
+{
+    lv_obj_t *button = box(parent, x, y, width, 60, WATER, 14);
+    lv_obj_set_style_bg_color(button, lv_color_hex(MUTED), LV_STATE_PRESSED);
+    lv_obj_add_event_cb(button, action, LV_EVENT_CLICKED, NULL);
+    lv_obj_center(label(button, text, 0, 0, body_font(), BG));
+    return button;
+}
+#endif
+
 static void open_mqtt_settings(lv_event_t *event)
 {
     (void)event;
-    if (mqtt_overlay || !store_host()) return;
+    if (mqtt_overlay || (!setup_active && !store_host())) return;
     hide_keyboard(NULL);
     mqtt_overlay = box(settings_overlay, 0, 0, 720, 720, BG, 0);
     lv_obj_add_flag(mqtt_overlay, LV_OBJ_FLAG_CLICKABLE);
@@ -722,7 +849,7 @@ static void open_mqtt_settings(lv_event_t *event)
     label(mqtt_overlay, "Connection", 32, 130, body_font(), WATER);
     mqtt_mode = lv_dropdown_create(mqtt_overlay);
     lv_obj_set_pos(mqtt_mode, px(32), px(174));
-    lv_obj_set_size(mqtt_mode, px(656), px(64));
+    lv_obj_set_size(mqtt_mode, px(setup_active ? 300 : 656), px(64));
     lv_dropdown_set_options(mqtt_mode, "Internal broker\nExternal broker");
     lv_obj_set_style_text_font(mqtt_mode, body_font(), 0);
     lv_obj_set_style_text_color(mqtt_mode, lv_color_hex(TEXT), 0);
@@ -753,15 +880,14 @@ static void open_mqtt_settings(lv_event_t *event)
     lv_obj_set_width(mqtt_message, px(656));
     lv_label_set_long_mode(mqtt_message, LV_LABEL_LONG_WRAP);
     back_button(mqtt_overlay, mqtt_leave);
-    mqtt_keyboard = lv_keyboard_create(mqtt_overlay);
-    lv_obj_set_size(mqtt_keyboard, px(720), px(310));
-    lv_obj_align(mqtt_keyboard, LV_ALIGN_BOTTOM_MID, 0, 0);
-    lv_keyboard_set_textarea(mqtt_keyboard, mqtt_address);
-    lv_obj_set_style_text_font(mqtt_keyboard, small_font(), 0);
-    lv_obj_add_event_cb(mqtt_keyboard, mqtt_keyboard_done, LV_EVENT_READY, NULL);
-    lv_obj_add_event_cb(mqtt_keyboard, mqtt_keyboard_done, LV_EVENT_CANCEL, NULL);
-    lv_obj_add_event_cb(mqtt_address, mqtt_edit_address, LV_EVENT_FOCUSED, NULL);
-    lv_obj_add_event_cb(mqtt_address, mqtt_edit_address, LV_EVENT_CLICKED, NULL);
+#ifdef PANEL_RADIO_UI
+    if (setup_active) {
+        label(mqtt_overlay, "Step 3 of 3", 32, 78, small_font(), MUTED);
+        setup_button(mqtt_overlay, "Use HeishaMon broker", 348, 176, 340, import_broker);
+        setup_button(mqtt_overlay, "Finish setup", 32, 622, 656, setup_finish);
+    }
+#endif
+    mqtt_keyboard = address_keyboard(mqtt_overlay, mqtt_address, mqtt_keyboard_done);
 
     if (lv_group_get_default()) {
         if (mqtt_mode) lv_group_add_obj(lv_group_get_default(), mqtt_mode);
@@ -778,7 +904,7 @@ static void open_mqtt_settings(lv_event_t *event)
     lv_obj_add_event_cb(mqtt_address, mqtt_address_changed, LV_EVENT_VALUE_CHANGED, NULL);
     lv_obj_add_event_cb(mqtt_address, mqtt_address_finished, LV_EVENT_DEFOCUSED, NULL);
     lv_obj_add_event_cb(mqtt_address, mqtt_address_finished, LV_EVENT_READY, NULL);
-    refresh(NULL);
+    if (!setup_active) refresh(NULL);
 }
 
 static void set_text(lv_obj_t *object, const char *text)
@@ -801,7 +927,7 @@ static void toggle_powerful(lv_event_t *event)
     panel_settings_snapshot(&settings);
     bool enabled = !(stop ? settings.powerful_stop_enabled : settings.powerful_start_enabled);
     if (!panel_settings_save_powerful_enabled(stop, enabled)) {
-        show_settings_error("Cannot save Powerful setting");
+        show_settings_message("Cannot save Powerful setting");
         return;
     }
     show_switch(powerful_toggle[stop], enabled);
@@ -819,7 +945,7 @@ static void adjust_powerful_threshold(lv_event_t *event)
     int next = current + ((button & 1) ? step : -step);
     if (next < 0 || next > PANEL_POWERFUL_THRESHOLD_MAX) return;
     if (!(stop ? panel_settings_save_powerful_stop(next) : panel_settings_save_powerful_threshold(next))) {
-        show_settings_error("Cannot save Powerful threshold");
+        show_settings_message("Cannot save Powerful threshold");
         return;
     }
     host_changed(NULL);
@@ -989,11 +1115,27 @@ static lv_obj_t *wifi_status, *wifi_note, *wifi_keys;
 static panel_wifi_view_t wifi_view;
 static unsigned displayed_scan;
 
+static void setup_host(void);
+
+static bool wifi_ready(void)
+{
+    return wifi_view.ssid[0] && wifi_view.ip[0] && !wifi_view.testing &&
+           !wifi_view.save_failed && !wifi_view.unavailable;
+}
+
 static void close_wifi(lv_event_t *event)
 {
     (void)event;
     lv_obj_delete(wifi_overlay);
     wifi_overlay = NULL;
+}
+
+static void setup_wifi_next(lv_event_t *event)
+{
+    panel_wifi_snapshot(&wifi_view);
+    if (!wifi_ready()) return;
+    close_wifi(event);
+    setup_host();
 }
 
 static void wifi_edit(lv_event_t *event)
@@ -1034,6 +1176,10 @@ static void refresh_wifi(void)
 {
     if (!wifi_overlay) return;
     panel_wifi_snapshot(&wifi_view);
+    if (setup_active) {
+        if (wifi_ready()) lv_obj_remove_flag(wifi_next, LV_OBJ_FLAG_HIDDEN);
+        else lv_obj_add_flag(wifi_next, LV_OBJ_FLAG_HIDDEN);
+    }
     if (wifi_view.unavailable) lv_label_set_text(wifi_status, "Wi-Fi unavailable. Restart the panel.");
     else if (wifi_view.testing) lv_label_set_text(wifi_status, "Connecting... Waiting for an IP address.");
     else if (wifi_view.save_failed) lv_label_set_text(wifi_status, "Could not save Wi-Fi settings. Try again.");
@@ -1110,7 +1256,10 @@ static void open_wifi(lv_event_t *event)
     if (settings_overlay) hide_keyboard(NULL);
     wifi_overlay = box(lv_screen_active(), 0, 0, 720, 720, BG, 0);
     label(wifi_overlay, "Wi-Fi", 32, 22, compact ? &lv_font_montserrat_24 : &lv_font_montserrat_32, TEXT);
-    back_button(wifi_overlay, close_wifi);
+    if (setup_active) {
+        label(wifi_overlay, "Step 1 of 3", 190, 32, small_font(), MUTED);
+        wifi_next = setup_button(wifi_overlay, "Next", 536, 10, 152, setup_wifi_next);
+    } else back_button(wifi_overlay, close_wifi);
     wifi_status = label(wifi_overlay, "", 32, 78, small_font(), WATER);
     lv_obj_set_width(wifi_status, px(656));
     wifi_name = wifi_input(130, "Network name (SSID)", false);
@@ -1149,6 +1298,106 @@ static void open_wifi(lv_event_t *event)
 }
 #endif
 
+static void host_input(const char *host)
+{
+    label(settings_overlay, "HeishaMon IP / hostname", 32, 112, body_font(), WATER);
+    settings_host = lv_textarea_create(settings_overlay);
+    lv_obj_set_pos(settings_host, px(32), px(154));
+    lv_obj_set_size(settings_host, px(430), px(64));
+    lv_textarea_set_one_line(settings_host, true);
+    lv_textarea_set_max_length(settings_host, PANEL_SETTINGS_HOST_MAX);
+    lv_textarea_set_placeholder_text(settings_host, "e.g. heishamon.local");
+    lv_obj_set_style_text_font(settings_host, body_font(), 0);
+    lv_obj_set_style_text_color(settings_host, lv_color_hex(TEXT), 0);
+    lv_obj_set_style_bg_color(settings_host, lv_color_hex(CARD), 0);
+    lv_obj_set_style_border_color(settings_host, lv_color_hex(BORDER), 0);
+    lv_obj_set_style_text_color(settings_host, lv_color_hex(TEXT), LV_PART_CURSOR);
+    if (lv_group_get_default()) lv_group_add_obj(lv_group_get_default(), settings_host);
+    strcpy(displayed_host, host);
+    lv_textarea_set_text(settings_host, host);
+    lv_obj_add_event_cb(settings_host, host_changed, LV_EVENT_VALUE_CHANGED, NULL);
+    if (setup_active) return;
+    lv_obj_add_event_cb(settings_host, host_finished, LV_EVENT_DEFOCUSED, NULL);
+    lv_obj_add_event_cb(settings_host, host_finished, LV_EVENT_READY, NULL);
+}
+
+#ifdef PANEL_RADIO_UI
+static void setup_back_wifi(lv_event_t *event)
+{
+    checking_host = false;
+    close_settings(event);
+    open_wifi(NULL);
+}
+
+static void setup_connect(lv_event_t *event)
+{
+    (void)event;
+    hide_keyboard(NULL);
+    if (checking_host) {
+        panel_hm_snapshot_t state;
+        panel_heishamon_snapshot(panel_now_ms(), &state);
+        if (state.http_status != PANEL_HM_UNAVAILABLE) return;
+    }
+    char host[PANEL_SETTINGS_HOST_MAX + 1];
+    if (!panel_settings_normalize_host(lv_textarea_get_text(settings_host), host, sizeof(host)) || !*host) {
+        show_settings_message("Enter an IP address or hostname, optionally with :port");
+        return;
+    }
+    if (!panel_settings_setup_connect(host)) {
+        show_settings_message("Cannot save setup. Check storage and try again.");
+        return;
+    }
+    lv_textarea_set_text(settings_host, host);
+    checking_host = true;
+    show_settings_message("Connecting to HeishaMon...");
+}
+
+static void setup_keyboard_done(lv_event_t *event)
+{
+    if (lv_event_get_code(event) == LV_EVENT_CANCEL) settings_keyboard_done(event);
+    else setup_connect(event);
+}
+
+static void setup_host(void)
+{
+    settings_overlay = box(lv_screen_active(), 0, 0, 720, 720, BG, 0);
+    label(settings_overlay, "HeishaMon", 32, 22,
+          compact ? &lv_font_montserrat_24 : &lv_font_montserrat_32, TEXT);
+    label(settings_overlay, "Step 2 of 3", 32, 78, small_font(), MUTED);
+    back_button(settings_overlay, setup_back_wifi);
+    panel_settings_snapshot_t settings;
+    panel_settings_snapshot(&settings);
+    host_input(settings.host);
+    setup_button(settings_overlay, "Connect", 478, 154, 210, setup_connect);
+    settings_message = label(settings_overlay, "Connect to HeishaMon to continue.", 32, 250, body_font(), WATER);
+    lv_obj_set_width(settings_message, px(656));
+    settings_keyboard = address_keyboard(settings_overlay, settings_host, setup_keyboard_done);
+}
+
+static void setup_refresh(panel_hm_status_t status)
+{
+    if (status == PANEL_HM_LIVE) {
+        checking_host = false;
+        show_settings_message("HeishaMon connected");
+        open_mqtt_settings(NULL);
+    } else if (status == PANEL_HM_UNAVAILABLE) {
+        // Keep watching the worker's retries until the user edits the address or goes back.
+        set_text(settings_message, "Cannot read HeishaMon. Retrying automatically...");
+    } else {
+        panel_settings_snapshot_t settings;
+        panel_settings_snapshot(&settings);
+        set_text(settings_message, settings.status);
+    }
+}
+
+static void setup_finish(lv_event_t *event)
+{
+    if (importing_broker || !mqtt_store()) return;
+    close_settings(event);
+    panel_gui_start();
+}
+#endif
+
 static void open_settings(lv_event_t *event)
 {
     (void)event;
@@ -1172,28 +1421,9 @@ static void open_settings(lv_event_t *event)
     lv_obj_add_event_cb(mqtt, open_mqtt_settings, LV_EVENT_CLICKED, NULL);
     lv_obj_center(label(mqtt, "MQTT", 0, 0, body_font(), TEXT));
     if (lv_group_get_default()) lv_group_add_obj(lv_group_get_default(), mqtt);
-    label(settings_overlay, "HeishaMon IP / hostname", 32, 112, body_font(), WATER);
-    settings_host = lv_textarea_create(settings_overlay);
-    lv_obj_set_pos(settings_host, px(32), px(154));
-    lv_obj_set_size(settings_host, px(430), px(64));
-    lv_textarea_set_one_line(settings_host, true);
-    lv_textarea_set_max_length(settings_host, PANEL_SETTINGS_HOST_MAX);
-    lv_textarea_set_placeholder_text(settings_host, "e.g. heishamon.local");
-    lv_obj_set_style_text_font(settings_host, body_font(), 0);
-    lv_obj_set_style_text_color(settings_host, lv_color_hex(TEXT), 0);
-    lv_obj_set_style_bg_color(settings_host, lv_color_hex(CARD), 0);
-    lv_obj_set_style_border_color(settings_host, lv_color_hex(BORDER), 0);
-    lv_obj_set_style_text_color(settings_host, lv_color_hex(TEXT), LV_PART_CURSOR);
-    if (lv_group_get_default()) lv_group_add_obj(lv_group_get_default(), settings_host);
     panel_settings_snapshot_t settings_view;
     panel_settings_snapshot(&settings_view);
-    strcpy(displayed_host, settings_view.host);
-    lv_textarea_set_text(settings_host, settings_view.host);
-    lv_obj_add_event_cb(settings_host, edit_host, LV_EVENT_FOCUSED, NULL);
-    lv_obj_add_event_cb(settings_host, edit_host, LV_EVENT_CLICKED, NULL);
-    lv_obj_add_event_cb(settings_host, host_changed, LV_EVENT_VALUE_CHANGED, NULL);
-    lv_obj_add_event_cb(settings_host, host_finished, LV_EVENT_DEFOCUSED, NULL);
-    lv_obj_add_event_cb(settings_host, host_finished, LV_EVENT_READY, NULL);
+    host_input(settings_view.host);
     lv_obj_t *reload = box(settings_overlay, 478, 154, 210, 64, BORDER, 14);
     lv_obj_update_layout(settings_host);
     lv_obj_set_height(reload, lv_obj_get_height(settings_host));
@@ -1264,14 +1494,7 @@ static void open_settings(lv_event_t *event)
     settings_message = label(settings_overlay, "", 32, 646, small_font(), MUTED);
     lv_obj_set_width(settings_message, px(656));
     lv_obj_add_flag(settings_message, LV_OBJ_FLAG_HIDDEN);
-    settings_keyboard = lv_keyboard_create(settings_overlay);
-    lv_obj_set_size(settings_keyboard, px(720), px(310));
-    lv_obj_align(settings_keyboard, LV_ALIGN_BOTTOM_MID, 0, 0);
-    lv_keyboard_set_textarea(settings_keyboard, settings_host);
-    lv_obj_set_style_text_font(settings_keyboard, small_font(), 0);
-    lv_obj_add_flag(settings_keyboard, LV_OBJ_FLAG_HIDDEN);
-    lv_obj_add_event_cb(settings_keyboard, settings_keyboard_done, LV_EVENT_READY, NULL);
-    lv_obj_add_event_cb(settings_keyboard, settings_keyboard_done, LV_EVENT_CANCEL, NULL);
+    settings_keyboard = address_keyboard(settings_overlay, settings_host, settings_keyboard_done);
 }
 
 static void close_details(lv_event_t *event)
@@ -1498,10 +1721,18 @@ static void refresh(lv_timer_t *timer)
 {
 #ifdef PANEL_RADIO_UI
     refresh_wifi();
+    if (setup_active && importing_broker) refresh_broker_import();
+    if (setup_active && !checking_host) return;
 #endif
     (void)timer;
     panel_hm_snapshot_t state;
     panel_heishamon_snapshot(panel_now_ms(), &state);
+#ifdef PANEL_RADIO_UI
+    if (setup_active) {
+        setup_refresh(state.http_status);
+        return;
+    }
+#endif
     const panel_hm_reading_t *field = state.fields;
     char text[128];
     panel_master_snapshot_t master;
@@ -1729,7 +1960,8 @@ static void refresh(lv_timer_t *timer)
 static void reset_screen(void)
 {
 #ifdef PANEL_RADIO_UI
-    wifi_overlay = ble_overlay = NULL;
+    wifi_overlay = ble_overlay = wifi_next = NULL;
+    setup_active = checking_host = importing_broker = false;
 #endif
     if (refresh_timer) { lv_timer_delete(refresh_timer); refresh_timer = NULL; }
     cv_overlay = cv_message = cv_command_message = cv_heating_caption = NULL;
@@ -1766,6 +1998,18 @@ void panel_gui_start(void)
     lv_obj_set_style_bg_opa(screen, LV_OPA_COVER, 0);
     lv_obj_set_style_text_font(screen, body_font(), 0);
 
+    lv_obj_remove_event_cb(screen, screen_deleted);
+    lv_obj_add_event_cb(screen, screen_deleted, LV_EVENT_DELETE, NULL);
+    refresh_timer = lv_timer_create(refresh, 1000, NULL);
+#ifdef PANEL_RADIO_UI
+    panel_settings_snapshot_t saved;
+    panel_settings_snapshot(&saved);
+    setup_active = !saved.broker_configured;
+    if (setup_active) {
+        open_wifi(NULL);
+        return;
+    }
+#endif
     label(screen, "A Q U A R E A", 32, 62,
           compact ? &lv_font_montserrat_20 : &lv_font_montserrat_26, WATER);
     lv_obj_t *details = box(screen, 540, 52, 68, 60, CARD, 18);
@@ -1807,11 +2051,8 @@ void panel_gui_start(void)
         connection_label[source] = label(screen, "", 54 + source * 338, 644, small_font(), MUTED);
     }
     refresh(NULL);
-    refresh_timer = lv_timer_create(refresh, 1000, NULL);
 #ifdef PANEL_RADIO_UI
     panel_wifi_snapshot(&wifi_view);
     if (!wifi_view.ssid[0]) open_wifi(NULL);
 #endif
-    lv_obj_remove_event_cb(screen, screen_deleted);
-    lv_obj_add_event_cb(screen, screen_deleted, LV_EVENT_DELETE, NULL);
 }

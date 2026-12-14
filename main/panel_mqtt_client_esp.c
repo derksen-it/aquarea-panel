@@ -10,8 +10,8 @@
 static esp_mqtt_client_handle_t client;
 static atomic_bool connected, failed;
 static unsigned subscriptions;
-static char pump_prefix[97], message_topic[256], payload[128];
-static int expected, received;
+static char pump_prefix[97], message_topic[256], message_payload[128];
+static int expected, received, message_qos, message_retain;
 static panel_mqtt_receive_fn receiver;
 static panel_mqtt_disconnect_fn disconnected;
 
@@ -50,24 +50,28 @@ static void event_received(void *argument, esp_event_base_t base, int32_t event_
         if (!event->current_data_offset) {
             expected = event->total_data_len;
             received = 0;
+            message_qos = event->qos;
+            message_retain = event->retain;
             message_topic[0] = 0;
             if (event->topic_len > 0 && (size_t)event->topic_len < sizeof(message_topic)) {
                 memcpy(message_topic, event->topic, event->topic_len);
                 message_topic[event->topic_len] = 0;
             }
-            if (expected < 0 || (size_t)expected >= sizeof(payload)) {
+            if (expected < 0 || (size_t)expected >= sizeof(message_payload)) {
                 if (*message_topic) receiver(message_topic, NULL, 0, event->qos, event->retain);
                 expected = -1;
             }
         }
         if (expected >= 0 && event->data_len >= 0 && event->current_data_offset == received &&
             event->data_len <= expected - received) {
-            if (event->data_len) memcpy(payload + received, event->data, event->data_len);
+            if (event->data_len) memcpy(message_payload + received, event->data, event->data_len);
             received += event->data_len;
             if (received == expected && *message_topic) {
-                receiver(message_topic, payload, received, event->qos, event->retain);
+                receiver(message_topic, message_payload, received, message_qos, message_retain);
                 expected = -1;
             }
+        } else {
+            expected = -1;
         }
         break;
     default: break;

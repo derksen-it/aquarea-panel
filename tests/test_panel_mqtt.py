@@ -72,6 +72,10 @@ void panel_settings_sync_tick(bool master, bool (*publish)(const char *, const c
 #include "freertos/task.h"
 
 static panel_wifi_state_t wifi = PANEL_WIFI_CONNECTED;
+static bool configured = true;
+void panel_settings_snapshot(panel_settings_snapshot_t *out) {
+    *out = (panel_settings_snapshot_t){.broker_configured = configured};
+}
 static TaskFunction_t worker;
 static int create_fails, delays, runs, deleted, wifi_fails;
 
@@ -89,6 +93,7 @@ void vTaskDelay(unsigned ticks) {
     assert(ticks > 0);
     assert(++delays == 1);
     assert(runs == 0);
+    configured = true;
     wifi = wifi_fails ? PANEL_WIFI_FAILED : PANEL_WIFI_CONNECTED;
 }
 void vTaskDelete(void *handle) { assert(handle == NULL); ++deleted; }
@@ -131,6 +136,7 @@ bool panel_mqtt_publish(const char *topic, const char *payload) {
 }
 int main(int argc, char **argv) {
     assert(argc == 2);
+    if(strcmp(argv[1], "wizard") == 0) configured = false;
     if(strcmp(argv[1], "starting") == 0) wifi = PANEL_WIFI_STARTING;
     if(strcmp(argv[1], "allocation") == 0) {
         create_fails = 1;
@@ -147,7 +153,7 @@ int main(int argc, char **argv) {
     assert(worker != NULL && runs == 0);
     assert(panel_mqtt_start() == ESP_ERR_INVALID_STATE);
     worker(NULL);
-    assert(deleted == 1);
+    assert(deleted == 1 && configured);
     assert(runs == (wifi_fails ? 0 : 1));
     assert(panel_mqtt_start() == ESP_ERR_INVALID_STATE);
     return 0;
@@ -171,7 +177,7 @@ with tempfile.TemporaryDirectory(prefix="aquarea-mqtt-test-") as temporary:
         "-I", str(component / "mosquitto/include"),
         str(root / "main/panel_control.c"), str(root / "main/panel_mqtt.c"), str(root / "main/panel_mqtt_broker.c"), str(root / "main/panel_heishamon.c"), str(root / "tests/panel_master_stub.c"), "-lm", str(source), "-o", str(binary),
     ], check=True)
-    for scenario in ("starting", "connected", "setup", "waiting", "wifi_failed", "allocation"):
+    for scenario in ("starting", "wizard", "connected", "setup", "waiting", "wifi_failed", "allocation"):
         result = subprocess.run([str(binary), scenario], check=True, timeout=5, capture_output=True, text=True)
         if scenario == "connected":
             assert 'MQTT RX PUBLISH client="test"' in result.stderr

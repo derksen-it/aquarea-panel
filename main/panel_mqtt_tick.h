@@ -1,5 +1,8 @@
 #pragma once
 
+/* Replacement hook linked into the embedded broker. */
+void __wrap_plugin__handle_tick(void);
+
 /* Set/clear on the broker thread, before/after mosq_broker_run. */
 void panel_mqtt_set_tick(void (*callback)(void));
 

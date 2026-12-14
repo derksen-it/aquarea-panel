@@ -29,6 +29,11 @@ static pthread_t worker;
 static atomic_bool stopping;
 static bool started, requested, awaiting_host;
 static unsigned generation;
+static struct {
+    unsigned id, generation;
+    bool pending;
+    char address[PANEL_SETTINGS_HOST_MAX + 1];
+} broker_lookup;
 static panel_settings_snapshot_t state;
 
 bool panel_settings_cancelled(void) { return atomic_load(&stopping); }
@@ -37,14 +42,14 @@ bool panel_settings_normalize_host(const char *input, char *output, size_t capac
 {
     if (!input || !output || !capacity) return false;
     while (isspace((unsigned char)*input)) ++input;
+    if (!*input) { output[0] = 0; return true; }
     if (!strncmp(input, "http://", 7)) input += 7;
     size_t length = strlen(input);
     while (length && isspace((unsigned char)input[length - 1])) --length;
     if (length && input[length - 1] == '/') --length;
-    if (length > PANEL_SETTINGS_HOST_MAX || length >= capacity) return false;
+    if (!length || length > PANEL_SETTINGS_HOST_MAX || length >= capacity) return false;
     char host[PANEL_SETTINGS_HOST_MAX + 1];
     memcpy(host, input, length); host[length] = 0;
-    if (!length) { output[0] = 0; return true; }
     const char *port = NULL;
     if (host[0] == '[') {
         char *end = strchr(host, ']');
@@ -57,10 +62,25 @@ bool panel_settings_normalize_host(const char *input, char *output, size_t capac
     } else {
         char *colon = strchr(host, ':');
         size_t hostname_length = colon ? (size_t)(colon - host) : length;
-        if (!hostname_length || !isalnum((unsigned char)host[0]) ||
-            !isalnum((unsigned char)host[hostname_length - 1])) return false;
-        for (size_t i = 0; i < hostname_length; ++i)
-            if (!isalnum((unsigned char)host[i]) && host[i] != '-' && host[i] != '.') return false;
+        size_t label = 0;
+        unsigned dots = 0;
+        bool numeric = true;
+        for (size_t i = 0; i <= hostname_length; ++i) {
+            if (i == hostname_length || host[i] == '.') {
+                if (i == label || i - label > 63 || host[label] == '-' || host[i - 1] == '-') return false;
+                label = i + 1;
+                if (i < hostname_length) ++dots;
+            } else if (!isdigit((unsigned char)host[i])) {
+                if (!isalpha((unsigned char)host[i]) && host[i] != '-') return false;
+                numeric = false;
+            }
+        }
+        if (numeric && dots == 3) {
+            struct in_addr ipv4;
+            if (colon) *colon = 0;
+            if (inet_pton(AF_INET, host, &ipv4) != 1) return false;
+            if (colon) *colon = ':';
+        }
         if (colon) port = colon + 1;
     }
     if (port) {
@@ -453,10 +473,14 @@ void panel_settings_init(void)
     char mqtt[144] = "", mqtt_host[PANEL_SETTINGS_HOST_MAX + 1];
     int mqtt_port;
     bool mqtt_loaded = panel_settings_mqtt_load(mqtt, sizeof(mqtt));
+    bool setup_pending = mqtt_loaded && !strcmp(mqtt, "setup");
+    if (setup_pending) mqtt[0] = 0;
     bool mqtt_external = !strncmp(mqtt, "external ", 9);
     const char *mqtt_address = mqtt_external ? mqtt + 9 :
         !strncmp(mqtt, "internal ", 9) ? mqtt + 9 : "";
-    bool mqtt_valid = mqtt_loaded && (!*mqtt || !strncmp(mqtt, "internal ", 9) || mqtt_external) &&
+    // Validate the stored bytes too. Parsing can strip whitespace or a scheme.
+    bool mqtt_valid = mqtt_loaded && strlen(mqtt_address) < sizeof(state.mqtt_address) &&
+        (!*mqtt || !strncmp(mqtt, "internal ", 9) || mqtt_external) &&
         ((!*mqtt_address && !mqtt_external) ||
          panel_settings_mqtt_address(mqtt_address, mqtt_host, sizeof(mqtt_host), &mqtt_port));
     char target_text[16] = "";
@@ -505,6 +529,7 @@ void panel_settings_init(void)
     bool valid = panel_settings_normalize_host(stored, normalized, sizeof(normalized));
     pthread_mutex_lock(&mutex);
     memset(&state, 0, sizeof(state));
+    broker_lookup.pending = false;
 #ifdef PANEL_MQTT_EXTERNAL_ONLY
     /* An old internal profile may remember an inactive address. Never connect
      * to it without an explicit selection on the tablet. */
@@ -515,6 +540,9 @@ void panel_settings_init(void)
     state.mqtt_external = !mqtt_valid || mqtt_external;
     if (mqtt_valid) strcpy(state.mqtt_address, mqtt_address);
 #endif
+    // Older panels using the default internal broker only saved the host.
+    state.broker_configured = mqtt_valid && !setup_pending &&
+                              (*mqtt || (loaded && valid && *normalized));
     state.mqtt_revision = 1;
     state.powerful_threshold_tenths = threshold;
     state.powerful_stop_tenths = stop;
@@ -589,6 +617,7 @@ bool panel_settings_save_mqtt(bool external, const char *address)
     if (!panel_settings_mqtt_save(external && !*normalized ? "" : stored)) return false;
     pthread_mutex_lock(&mutex);
     bool changed = state.mqtt_external != external || (external && strcmp(state.mqtt_address, normalized));
+    state.broker_configured = true;
     state.mqtt_external = external;
     strcpy(state.mqtt_address, normalized);
     if (changed) {
@@ -665,6 +694,29 @@ bool panel_settings_save_host(const char *input)
 {
     char host[PANEL_SETTINGS_HOST_MAX + 1];
     return panel_settings_normalize_host(input, host, sizeof(host)) && save_preference(HOST, host);
+}
+
+bool panel_settings_setup_connect(const char *host)
+{
+    char normalized[PANEL_SETTINGS_HOST_MAX + 1];
+    if (!panel_settings_normalize_host(host, normalized, sizeof(normalized)) || !*normalized) return false;
+    pthread_mutex_lock(&mutex);
+    bool configured = state.broker_configured;
+    bool same = !strcmp(state.host, normalized);
+    pthread_mutex_unlock(&mutex);
+    // Mark the local broker choice as unfinished before saving the first host.
+    // A restart between steps must not look like a legacy internal broker.
+    if (configured || !panel_settings_mqtt_save("setup")) return false;
+    if (!same) return panel_settings_save_host(normalized);
+
+    // Invalidate a previous read and request a new check under the same lock.
+    pthread_mutex_lock(&mutex);
+    ++generation;
+    panel_heishamon_clear_http();
+    requested = true;
+    snprintf(state.status, sizeof(state.status), "Connecting to HeishaMon...");
+    pthread_mutex_unlock(&mutex);
+    return true;
 }
 
 void panel_settings_reload(void)
@@ -894,12 +946,89 @@ static bool save_received_preferences(void)
     return ok;
 }
 
+void panel_settings_request_broker(void)
+{
+    pthread_mutex_lock(&mutex);
+    ++broker_lookup.id;
+    broker_lookup.generation = generation;
+    broker_lookup.address[0] = 0;
+    broker_lookup.pending = *state.host && !state.broker_configured;
+    pthread_mutex_unlock(&mutex);
+}
+
+bool panel_settings_broker_result(char *address, size_t capacity)
+{
+    pthread_mutex_lock(&mutex);
+    bool ready = !broker_lookup.pending || broker_lookup.generation != generation;
+    if (ready && capacity) {
+        address[0] = 0;
+        if (broker_lookup.generation == generation && strlen(broker_lookup.address) < capacity)
+            strcpy(address, broker_lookup.address);
+    }
+    pthread_mutex_unlock(&mutex);
+    return ready;
+}
+
+static void read_broker_address(const cJSON *document, char *address, size_t capacity)
+{
+    const cJSON *server = cJSON_GetObjectItemCaseSensitive(document, "mqtt_server");
+    const cJSON *port = cJSON_GetObjectItemCaseSensitive(document, "mqtt_port");
+    const cJSON *tls = cJSON_GetObjectItemCaseSensitive(document, "mqtt_tls_enabled");
+    if (tls && !cJSON_IsFalse(tls) && !(cJSON_IsString(tls) && !strcmp(tls->valuestring, "disabled"))) return;
+    if (!cJSON_IsString(server) || !*server->valuestring) return;
+
+    char candidate[PANEL_SETTINGS_HOST_MAX + 1], host[sizeof(candidate)];
+    int length, number;
+    if (!port) {
+        length = snprintf(candidate, sizeof(candidate), "%s", server->valuestring);
+    } else if (cJSON_IsString(port)) {
+        length = snprintf(candidate, sizeof(candidate), "%s:%s", server->valuestring, port->valuestring);
+    } else if (cJSON_IsNumber(port) && port->valuedouble == port->valueint) {
+        length = snprintf(candidate, sizeof(candidate), "%s:%d", server->valuestring, port->valueint);
+    } else return;
+    if (length <= 0 || (size_t)length >= sizeof(candidate) ||
+        !panel_settings_mqtt_address(candidate, host, sizeof(host), &number)) return;
+    length = snprintf(address, capacity, strchr(host, ':') ? "[%s]:%d" : "%s:%d", host, number);
+    if (length < 0 || (size_t)length >= capacity) address[0] = 0;
+}
+
+static void process_broker_lookup(void)
+{
+    pthread_mutex_lock(&mutex);
+    if (!broker_lookup.pending || broker_lookup.generation != generation || state.broker_configured) {
+        broker_lookup.pending = false;
+        pthread_mutex_unlock(&mutex);
+        return;
+    }
+    unsigned id = broker_lookup.id;
+    char host[sizeof(state.host)];
+    strcpy(host, state.host);
+    pthread_mutex_unlock(&mutex);
+
+    char address[sizeof(broker_lookup.address)] = "";
+    char *body = malloc(RESPONSE_CAPACITY);
+    if (body && panel_settings_network_ready() && http_get(host, "/getsettings", body, RESPONSE_CAPACITY) == 200) {
+        cJSON *document = parse_json(body);
+        if (document) read_broker_address(document, address, sizeof(address));
+        cJSON_Delete(document);
+    }
+    free(body);
+    pthread_mutex_lock(&mutex);
+    if (id == broker_lookup.id) {
+        if (broker_lookup.generation == generation && !state.broker_configured)
+            strcpy(broker_lookup.address, address);
+        broker_lookup.pending = false;
+    }
+    pthread_mutex_unlock(&mutex);
+}
+
 static void *settings_worker(void *argument)
 {
     (void)argument;
     unsigned retry_seconds = 5, retry_version = 0;
     uint64_t retry_at = 0, tank_save_retry = 0, preference_retry = 0, host_deadline = 0;
     while (!panel_settings_cancelled()) {
+        process_broker_lookup();
         if (panel_now_ms() >= preference_retry && !save_received_preferences()) {
             fprintf(stderr, "Cannot save received preferences, retrying in 5 seconds\n");
             preference_retry = panel_now_ms() + 5000;

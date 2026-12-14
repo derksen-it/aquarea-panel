@@ -33,7 +33,7 @@ find_tablet() {
     local candidate attempt
     connect_tablet "$tablet" && return 0
     # Wireless debugging can change ports. Ignore pairing services and duplicates.
-    for attempt in 1 2 3; do
+    for ((attempt = 0; attempt < 3; ++attempt)); do
         sleep 1
         while read -r candidate; do
             connect_tablet "$candidate" </dev/null && return 0

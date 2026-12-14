@@ -9,7 +9,7 @@ typedef struct {
     char status[128];
     int powerful_threshold_tenths, powerful_stop_tenths;
     bool powerful_start_enabled, powerful_stop_enabled;
-    bool mqtt_external;
+    bool mqtt_external, broker_configured;
     char mqtt_address[PANEL_SETTINGS_HOST_MAX + 1];
     unsigned mqtt_revision;
 } panel_settings_snapshot_t;
@@ -24,6 +24,11 @@ void panel_settings_sync_receive(const char *topic, const void *payload, size_t 
 void panel_settings_sync_tick(bool master, bool (*publish)(const char *, const char *));
 void panel_settings_stop(void);
 bool panel_settings_save_host(const char *host);
+/* First-run connection check before the board starts its MQTT service. */
+bool panel_settings_setup_connect(const char *host);
+/* Wizard-only lookup. A completed lookup returns an empty address on failure. */
+void panel_settings_request_broker(void);
+bool panel_settings_broker_result(char *address, size_t capacity);
 void panel_settings_reload(void);
 void panel_settings_snapshot(panel_settings_snapshot_t *snapshot);
 bool panel_settings_normalize_host(const char *input, char *output, size_t capacity);

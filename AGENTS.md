@@ -61,6 +61,25 @@
   tests/test_mqtt_service.py for decoding, selection and distribution.
   Physical radio reception and coexistence need separate board tests.
 
+## First start on S3 and P4
+
+- The wizard requires saved Wi-Fi with an IP address, a successful HTTP read
+  from the entered HeishaMon address and a valid saved MQTT choice, in order.
+  Keep the dashboard and MQTT service inactive until Finish setup saves the
+  choice, including the default internal mode. Broker availability is optional.
+  Desktop and Android skip the wizard.
+- The existing local `mqtt` key also accepts the in-progress value `setup`
+  before saving a wizard host. This distinguishes an interrupted setup from a
+  legacy host with an implicit internal broker. An explicit valid broker profile
+  completes setup. Keep normal HeishaMon address synchronization unchanged.
+- Only request HeishaMon `/getsettings` when the user taps **Use HeishaMon broker**
+  in step 3. Use the settings worker and keep the result separate from the
+  pump status and saved broker. Only copy a validated plain MQTT endpoint from
+  `mqtt_server` and `mqtt_port`. Never log the body or import credentials.
+  Edits and navigation supersede late responses. Save only on Finish setup.
+- Test both display sizes with simulated radios in tests/test_heishamon_gui.py,
+  startup gating in tests/test_panel_mqtt.py and migration in tests/test_settings.py.
+
 ## Touchscreen Wi-Fi setup — December 14, 2026
 
 - The user approved local-only Wi-Fi on S3 and P4. Store one `wifi` blob in

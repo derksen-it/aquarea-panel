@@ -31,9 +31,9 @@ static uint64_t stale_ms = PANEL_HEISHAMON_DEFAULT_STALE_MS;
 static struct {
     panel_hm_reading_t fields[PANEL_HM_FIELD_COUNT];
     panel_hm_counter_reading_t counters[PANEL_HM_COUNTER_COUNT];
-    bool received, offline, unavailable, extra_seen, legacy_seen, error_known, power_epoch_known;
+    bool offline, unavailable, extra_seen, legacy_seen, error_known, power_epoch_known;
     uint64_t power_epoch_ms;
-    uint64_t last_message_ms, error_ms;
+    uint64_t error_ms;
     bool mqtt_received, mqtt_offline, mqtt_unavailable, http_received, http_failed;
     uint64_t mqtt_ms, http_ms;
     char error[12];
@@ -737,6 +737,7 @@ static bool receive_locked(const char *name, const void *payload, size_t length,
             model.mqtt_generation = model.availability_revision;
             model.offline = true;
             model.mqtt_offline = true;
+            model.mqtt_received = false;
             powerful_edit = 0;
             clear_readings();
         } else if (text_valid && !strcmp(text, "Online")) {
@@ -760,9 +761,7 @@ static bool receive_locked(const char *name, const void *payload, size_t length,
         model.mqtt_unavailable = false;
         model.mqtt_ms = now_ms;
     }
-    model.received = true;
     model.unavailable = false;
-    model.last_message_ms = now_ms;
     if (counter >= 0) {
         panel_hm_counter_reading_t *reading = &model.counters[counter];
         reading->known = text_valid && counter_number(text, &reading->value);
@@ -932,15 +931,9 @@ void panel_heishamon_clear_http(void)
     model.http_received = model.http_failed = false;
     model.http_ms = 0;
     model.availability_revision = ++revision;
-    model.received = false;
-    model.last_message_ms = 0;
     for (unsigned i = 0; i < PANEL_HM_PARAMETER_COUNT; ++i) {
         if (model.tracking[i].source == SOURCE_HTTP) invalidate(i);
         model.tracking[i].http_attempted = false;
-        if (model.tracking[i].source != SOURCE_NONE) {
-            model.received = true;
-            if (updated(i) > model.last_message_ms) model.last_message_ms = updated(i);
-        }
     }
     pthread_mutex_unlock(&mutex);
 }
@@ -972,11 +965,15 @@ void panel_heishamon_snapshot(uint64_t now_ms, panel_hm_snapshot_t *snapshot)
         fresh(now_ms, model.mqtt_ms) ? PANEL_HM_LIVE : PANEL_HM_STALE;
     snapshot->http_status = model.http_failed ? PANEL_HM_UNAVAILABLE :
         !model.http_received ? PANEL_HM_WAITING : fresh(now_ms, model.http_ms) ? PANEL_HM_LIVE : PANEL_HM_STALE;
-    bool fresh_http = false;
-    for (unsigned i = 0; i < PANEL_HM_PARAMETER_COUNT; ++i)
-        if (model.tracking[i].source == SOURCE_HTTP && fresh(now_ms, updated(i))) fresh_http = true;
-    snapshot->status = model.unavailable && !fresh_http ? PANEL_HM_UNAVAILABLE : model.offline ? PANEL_HM_OFFLINE :
-        !model.received ? PANEL_HM_WAITING : !fresh(now_ms, model.last_message_ms) ? PANEL_HM_STALE : PANEL_HM_LIVE;
+    // Derive model availability from readings that survived transport invalidation.
+    bool received = false, live = false;
+    for (unsigned i = 0; i < PANEL_HM_PARAMETER_COUNT; ++i) {
+        if (model.tracking[i].source == SOURCE_NONE) continue;
+        received = true;
+        if (fresh(now_ms, updated(i))) { live = true; break; }
+    }
+    snapshot->status = model.unavailable && !live ? PANEL_HM_UNAVAILABLE : model.offline ? PANEL_HM_OFFLINE :
+        !received ? PANEL_HM_WAITING : live ? PANEL_HM_LIVE : PANEL_HM_STALE;
     snapshot->power_source = model.extra_seen ? PANEL_HM_POWER_EXTRA :
         model.legacy_seen ? PANEL_HM_POWER_LEGACY : PANEL_HM_POWER_UNKNOWN;
     if (snapshot->status != PANEL_HM_LIVE) goto done;
@@ -1055,6 +1052,7 @@ void panel_heishamon_transport_lost(void)
     for (size_t i = 0; i < target_model.count; ++i) target_model.sensors[i].temperature.known = false;
     model.unavailable = true;
     model.mqtt_unavailable = true;
+    model.mqtt_received = false;
     model.availability_revision = ++revision;
     model.mqtt_generation = model.availability_revision;
     for (unsigned i = 0; i < PANEL_HM_PARAMETER_COUNT; ++i)

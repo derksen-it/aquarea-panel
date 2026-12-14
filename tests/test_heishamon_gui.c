@@ -133,6 +133,19 @@ static void assert_target_between_buttons(lv_obj_t *card, const char *value)
     assert(number.y1 >= left.y1 && number.y2 <= left.y2);
 }
 
+static void address_press(lv_obj_t *keyboard, const char *key)
+{
+    assert(lv_obj_is_visible(keyboard));
+    for (uint32_t i = 0; ; ++i) {
+        const char *text = lv_buttonmatrix_get_button_text(keyboard, i);
+        assert(text);
+        if (strcmp(text, key)) continue;
+        lv_buttonmatrix_set_selected_button(keyboard, i);
+        lv_obj_send_event(keyboard, LV_EVENT_VALUE_CHANGED, NULL);
+        return;
+    }
+}
+
 static void click_text(lv_obj_t *screen, const char *text)
 {
     lv_obj_t *found = find_text(screen, text);
@@ -192,7 +205,10 @@ int main(int argc, char **argv)
     lv_indev_t *pointer = lv_indev_create(); lv_indev_set_type(pointer, LV_INDEV_TYPE_POINTER);
     lv_indev_set_display(pointer, display); lv_indev_set_read_cb(pointer, read_pointer);
     lv_obj_t *setup = lv_obj_get_parent(find_text(screen, "Wi-Fi"));
-    assert_back_position(setup, size);
+    assert(find_text(setup, "Step 1 of 3") && !find_text(screen, "Back"));
+    assert(!find_text(screen, "TANK") && !lv_obj_is_visible(find_text(setup, "Next")));
+    click_text(setup, "Next");
+    assert(!find_text(screen, "Step 2 of 3"));
     assert(find_text(setup, "-56 dBm"));
     const char *wifi_path = getenv("AQUAREA_WIFI_SCREENSHOT");
     if (wifi_path && *wifi_path) screenshot(display, wifi_path);
@@ -219,7 +235,119 @@ int main(int argc, char **argv)
     tap_button(pointer, connect);
     assert(!*lv_textarea_get_text(password));
     assert(find_text(setup, "Connected to Example Wi-Fi   192.0.2.5"));
-    tap_button(pointer, lv_obj_get_parent(find_text(setup, "Back")));
+    wifi.save_failed = true;
+    click_text(setup, "Next");
+    assert(!find_text(screen, "Step 2 of 3"));
+    wifi.save_failed = false;
+    tap_button(pointer, lv_obj_get_parent(find_text(setup, "Next")));
+    assert(find_text(screen, "Step 2 of 3") && !find_text(screen, "TANK"));
+    click_text(screen, "Back");
+    click_text(screen, "Next");
+    click_text(screen, "Connect");
+    assert(!find_text(screen, "MQTT settings"));
+    lv_obj_t *host = find_type(screen, &lv_textarea_class);
+    lv_textarea_set_text(host, "invalid/path");
+    click_text(screen, "Connect");
+    assert(find_text(screen, "Enter an IP address or hostname, optionally with :port"));
+    const char *installer_host = getenv("AQUAREA_TEST_HEISHAMON_HOST");
+    assert(installer_host);
+    lv_textarea_set_text(host, installer_host);
+    panel_heishamon_http_result(true, panel_now_ms());
+    click_text(screen, "Connect");
+    typing_time += 1100;
+    lv_timer_handler();
+    assert(!find_text(screen, "MQTT settings"));
+    panel_heishamon_http_result(false, panel_now_ms());
+    typing_time += 1100;
+    lv_timer_handler();
+    assert(!find_text(screen, "MQTT settings"));
+    // A late response must not advance after the user edits the address or goes back.
+    lv_textarea_set_text(host, "other.local");
+    panel_heishamon_http_result(true, panel_now_ms());
+    typing_time += 1100;
+    lv_timer_handler();
+    assert(find_text(screen, "Step 2 of 3"));
+    lv_textarea_set_text(host, installer_host);
+    click_text(screen, "Connect");
+    click_text(screen, "Back");
+    panel_heishamon_http_result(true, panel_now_ms());
+    typing_time += 1100;
+    lv_timer_handler();
+    assert(find_text(screen, "Step 1 of 3") && !find_text(screen, "MQTT settings"));
+    // An interrupted setup has an address but no committed broker choice.
+    panel_settings_init();
+    panel_gui_start();
+    assert(find_text(screen, "Step 1 of 3") && !find_text(screen, "TANK"));
+    click_text(screen, "Next");
+    host = find_type(screen, &lv_textarea_class);
+    assert(!strcmp(lv_textarea_get_text(host), installer_host));
+    click_text(screen, "Connect");
+    assert(panel_settings_start());
+    // The test server rejects the first request. No second tap should be needed.
+    for (int attempt = 0; attempt < 150 && !find_text(screen, "Cannot read HeishaMon. Retrying automatically..."); ++attempt) {
+        SDL_Delay(20);
+        typing_time += 1100;
+        lv_timer_handler();
+    }
+    assert(find_text(screen, "Cannot read HeishaMon. Retrying automatically..."));
+    assert(find_text(screen, "Step 2 of 3"));
+    for (int attempt = 0; attempt < 450 && !find_text(screen, "Step 3 of 3"); ++attempt) {
+        SDL_Delay(20);
+        typing_time += 1100;
+        lv_timer_handler();
+    }
+    assert(find_text(screen, "Step 3 of 3") && !find_text(screen, "TANK"));
+    lv_obj_t *broker = lv_obj_get_parent(find_text(screen, "MQTT settings"));
+    lv_obj_t *mode = find_type(broker, &lv_dropdown_class);
+    lv_obj_t *address = find_type(broker, &lv_textarea_class);
+    assert(lv_dropdown_get_selected(mode) == 0 && !*lv_textarea_get_text(address));
+    lv_obj_t *broker_keyboard = find_type(broker, &lv_keyboard_class);
+    for (int lookup = 0; lookup < 4; ++lookup) {
+        if (lookup == 1) {
+            tap_button(pointer, address);
+            assert(lv_obj_is_visible(broker_keyboard));
+        }
+        tap_button(pointer, lv_obj_get_parent(find_text(broker, "Use HeishaMon broker")));
+        assert(!lv_obj_is_visible(broker_keyboard));
+        for (int attempt = 0; attempt < 120 && find_text(broker, "Reading broker from HeishaMon..."); ++attempt) {
+            SDL_Delay(20);
+            typing_time += 1100;
+            lv_timer_handler();
+        }
+        assert(lv_dropdown_get_selected(mode) == 1 && lv_obj_is_visible(address));
+        assert(!strcmp(lv_textarea_get_text(address), lookup == 3 ? "broker.local:1883" : "192.0.2.44:1884"));
+        if (lookup == 1 || lookup == 2)
+            assert(find_text(broker, "No usable broker found. Enter the address manually."));
+        panel_settings_snapshot_t before_finish;
+        panel_settings_snapshot(&before_finish);
+        assert(!before_finish.broker_configured && !*before_finish.mqtt_address);
+    }
+    panel_settings_stop();
+    lv_textarea_set_text(address, "");
+    click_text(broker, "Finish setup");
+    assert(find_text(broker, "Enter a broker IP address or hostname, optionally with :port"));
+    lv_textarea_set_text(address, "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa."
+                                  "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb");
+    click_text(broker, "Finish setup");
+    assert(find_text(broker, "Broker address including port is too long"));
+    lv_textarea_set_text(address, "broker.local:1883");
+    lv_obj_send_event(address, LV_EVENT_READY, NULL);
+    panel_settings_snapshot_t saved;
+    panel_settings_snapshot(&saved);
+    assert(!saved.broker_configured && !find_text(screen, "TANK"));
+    if (size == 480) {
+        lv_dropdown_set_selected(mode, 0);
+        lv_obj_send_event(mode, LV_EVENT_VALUE_CHANGED, NULL);
+    }
+    tap_button(pointer, lv_obj_get_parent(find_text(broker, "Finish setup")));
+    assert(find_text(screen, "TANK") && !find_text(screen, "Step 3 of 3"));
+    panel_settings_init();
+    panel_settings_snapshot(&saved);
+    assert(saved.broker_configured && saved.mqtt_external == (size == 720));
+    assert(!strcmp(saved.host, installer_host));
+    assert(!strcmp(saved.mqtt_address, "broker.local:1883"));
+    assert(panel_settings_save_mqtt(false, ""));
+    panel_gui_start();
     assert(!find_text(screen, "Wi-Fi"));
     lv_obj_t *initial_tank = lv_obj_get_parent(find_text(screen, "TANK"));
     assert(find_text(initial_tank, "55.0 °C"));
@@ -275,7 +403,6 @@ int main(int argc, char **argv)
     assert(find_text(screen, "Learned curve offsets"));
     assert(find_text(screen, "16.0 °C") && find_text(screen, "22.0 °C") && find_text(screen, "0 K"));
     assert(find_text(screen, "Zone 1 sensor"));
-    const char *installer_host = getenv("AQUAREA_TEST_HEISHAMON_HOST");
     if (installer_host) {
         assert(panel_settings_save_host(installer_host));
         assert(panel_settings_start());
@@ -473,10 +600,27 @@ int main(int argc, char **argv)
     lv_dropdown_set_selected(dropdown, 1);
     lv_obj_send_event(dropdown, LV_EVENT_VALUE_CHANGED, NULL);
     assert(input && !strcmp(lv_textarea_get_text(input), installer_host ? installer_host : ""));
+    lv_obj_t *keyboard = find_type(overlay, &lv_keyboard_class);
+    lv_obj_send_event(input, LV_EVENT_FOCUSED, NULL);
+    assert(lv_keyboard_get_mode(keyboard) == LV_KEYBOARD_MODE_USER_1);
+    address_press(keyboard, "abc");
+    lv_obj_send_event(input, LV_EVENT_CLICKED, NULL);
+    assert(lv_keyboard_get_mode(keyboard) == LV_KEYBOARD_MODE_USER_2);
+    assert(!strcmp(lv_textarea_get_text(input), installer_host ? installer_host : ""));
+    lv_textarea_set_text(input, "");
+    address_press(keyboard, "ABC");
+    address_press(keyboard, "E");
+    address_press(keyboard, "S");
+    address_press(keyboard, "P");
+    address_press(keyboard, "abc");
+    for (const char *p = "32-s3.local:1883"; *p; ++p)
+        address_press(keyboard, (char[]){*p, 0});
+    assert(!strcmp(lv_textarea_get_text(input), "ESP32-s3.local:1883"));
+    assert(lv_keyboard_get_mode(keyboard) == LV_KEYBOARD_MODE_USER_2);
+    address_press(keyboard, LV_SYMBOL_CLOSE);
     lv_textarea_set_text(input, "http://heishamon.local/");
     lv_obj_send_event(input, LV_EVENT_FOCUSED, NULL);
-    lv_obj_t *keyboard = find_type(overlay, &lv_keyboard_class);
-    assert(keyboard);
+    assert(lv_keyboard_get_mode(keyboard) == LV_KEYBOARD_MODE_USER_2);
     lv_obj_send_event(keyboard, LV_EVENT_READY, NULL);
     assert(lv_obj_has_flag(keyboard, LV_OBJ_FLAG_HIDDEN));
     assert(!strcmp(lv_textarea_get_text(input), "heishamon.local"));
@@ -853,11 +997,25 @@ int main(int argc, char **argv)
     assert(find_text(mqtt_page, "Enter a broker IP address or hostname, optionally with :port"));
     panel_settings_snapshot(&settings);
     assert(!settings.mqtt_external);
-    lv_textarea_set_text(mqtt_input, "localhost:41383");
+    lv_obj_t *broker_keys = find_type(mqtt_page, &lv_keyboard_class);
+    lv_obj_send_event(mqtt_input, LV_EVENT_CLICKED, NULL);
+    for (const char *p = "192.0.2.10:3456789"; *p; ++p)
+        address_press(broker_keys, (char[]){*p, 0});
+    address_press(broker_keys, LV_SYMBOL_BACKSPACE);
+    assert(!strcmp(lv_textarea_get_text(mqtt_input), "192.0.2.10:345678"));
+    address_press(broker_keys, LV_SYMBOL_CLOSE);
+    assert(!*lv_textarea_get_text(mqtt_input));
+    lv_dropdown_set_selected(mqtt_dropdown, 1);
+    lv_obj_send_event(mqtt_dropdown, LV_EVENT_VALUE_CHANGED, NULL);
+    lv_textarea_set_text(mqtt_input, "localhost:4138");
+    lv_obj_send_event(mqtt_input, LV_EVENT_CLICKED, NULL);
+    address_press(broker_keys, "1#");
+    address_press(broker_keys, "3");
+    assert(!strcmp(lv_textarea_get_text(mqtt_input), "localhost:41383"));
     panel_settings_snapshot(&settings);
     assert(!settings.mqtt_external);
     assert(!find_text(mqtt_page, "Save"));
-    lv_obj_send_event(mqtt_input, LV_EVENT_READY, NULL);
+    address_press(broker_keys, LV_SYMBOL_OK);
     panel_settings_snapshot(&settings);
     assert(settings.mqtt_external && !strcmp(settings.mqtt_address, "localhost:41383"));
     unsigned mqtt_revision = settings.mqtt_revision;

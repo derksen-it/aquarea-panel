@@ -45,8 +45,8 @@ bool panel_switchbot_report(const uint8_t address[6], int8_t rssi,
     int battery = service ? service[2] & 127 : -1;
     const uint8_t *raw = manufacturer;
     if (paired && slot->service && !service) battery = slot->battery;
-    if (paired && !slot->service && !manufacturer) raw = slot->measurement;
     if (!raw && service_length >= 6) raw = service + 3;
+    if (!raw && paired && !slot->service) raw = slot->measurement;
     if (battery > 100) return false;
     if (!raw || battery < 0) {
         memcpy(slot->address, address, 6);

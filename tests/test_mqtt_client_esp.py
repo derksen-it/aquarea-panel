@@ -95,7 +95,8 @@ int esp_mqtt_client_publish(void *client, const char *topic, const char *payload
 int esp_mqtt_client_stop(void *client) { (void)client; return 0; }
 int esp_mqtt_client_destroy(void *client) { (void)client; ++destroyed; return 0; }
 static void receive(const char *topic, const void *value, int length, int qos, int retain) {
-    assert(!strcmp(topic, "pump/main/Main_Outlet_Temp")); (void)qos; (void)retain;
+    assert(!strcmp(topic, "pump/main/Main_Outlet_Temp"));
+    if (value) assert(qos == 1 && retain == 1);
     ++deliveries;
     if (!value) { assert(length == 0); ++invalid; }
     else { assert(length < (int)sizeof(received)); memcpy(received, value, length); received[length] = 0; }
@@ -113,9 +114,10 @@ int main(void) {
     assert(panel_mqtt_client_publish("sensors/room/target_temperature", "20.5", true));
     assert(publications == 2);
     data = (esp_mqtt_event_t){.topic = "pump/main/Main_Outlet_Temp", .topic_len = 26,
-        .data = "33", .data_len = 2, .total_data_len = 4};
+        .data = "33", .data_len = 2, .total_data_len = 4, .qos = 1, .retain = 1};
     data.topic_len = (int)strlen(data.topic);
     event(MQTT_EVENT_DATA, &data); assert(deliveries == 0);
+    data.qos = data.retain = 0;
     data.topic = NULL; data.topic_len = 0; data.data = ".5"; data.current_data_offset = 2;
     event(MQTT_EVENT_DATA, &data); assert(deliveries == 1 && !strcmp(received, "33.5"));
     data = (esp_mqtt_event_t){.topic = "pump/main/Main_Outlet_Temp", .data = "too long",

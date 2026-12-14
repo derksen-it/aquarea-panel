@@ -15,6 +15,12 @@ HeishaMon readings update the interface. Tap CV to open its live readings and he
 | Waveshare ESP32-P4-WIFI6-Touch-LCD-4B (31416) | `p4` | 720 × 720 | USB and Wi-Fi | [Shop P4](https://link.amazon/B0f25p6a7) |
 | Waveshare ESP32-S3-Touch-LCD-4B (32052) | `s3` | 480 × 480 | USB and Wi-Fi | [Shop S3](https://link.amazon/B0bBhgbmp) |
 
+Both profiles compile successfully on macOS.
+
+- **S3** — We tested the display, touchscreen, Wi-Fi, HeishaMon readings over
+  HTTP and OTA firmware updates on the physical board.
+- **P4** — Physical board testing is still pending.
+
 Use the profile that matches your board. The firmware files are not interchangeable.
 The P4 preset requires chip revision **3.0 or newer** and the **ST7703**
 display controller. Check both before flashing. The P4 profile does not
@@ -191,25 +197,53 @@ This installs the matching application, bootloader, and partition table, then
 shows the device logs. Flashing replaces the existing firmware. Exit the log
 monitor with **Ctrl+]**.
 
-Both profiles compile successfully on macOS. Display, touch, and networking
-still need physical board validation; a successful build does not prove that
-those features work on your hardware.
-
 ## Set up Wi-Fi on the panel
 
-The S3 and P4 open **Wi-Fi** automatically when no network is saved.
-Tap **Back** to use the panel offline. You can return via **Settings → Wi-Fi**.
+On first start, the S3 and P4 guide you through three steps before opening
+the home screen. Desktop and Android use the system network and skip the wizard.
 
-1. Select your 2.4 GHz WPA2/WPA3 Personal network or type its name.
-   The list shows signal strength in dBm. Tap **Scan** to refresh it.
-2. Enter the password on the touchscreen. Take as long as you need.
-3. Tap **Connect**. The panel waits up to 30 seconds for an IP address.
-   Once connected, it shows the address and saves the network on this panel.
-   Tap **Back** to leave the screen.
+1. **Wi-Fi**. Choose a 2.4 GHz WPA2/WPA3 Personal network or type its name.
+   Tap **Scan** to refresh the list. Enter the password and tap **Connect**.
+   The 30-second connection trial starts when you tap **Connect**. Once the
+   panel has an IP address and saves the network, tap **Next**.
+2. **HeishaMon**. Enter the IP address or hostname of your HeishaMon and tap
+   **Connect**. The panel advances after it reads HeishaMon data over HTTP.
+   If the connection fails, the panel retries automatically. Tap **Connect**
+   to retry immediately, edit the address, or use **Back** to change networks.
+3. **MQTT settings**. Choose **Internal broker** to run the broker on the
+   panel or **External broker** to enter a broker address and optional port.
+   Tap **Use HeishaMon broker** to copy the broker IP address or hostname
+   and port from HeishaMon. This selects **External broker** on success.
+   You can edit the result. The panel only supports plain MQTT and does
+   not import credentials. If the lookup fails, your entry stays unchanged.
+   Tap **Finish setup** to save the choice and open the home screen.
+   The panel starts MQTT in the background. You can change these settings later
+   under **Settings**.
 
-If the attempt fails, the panel retries the previously saved network, if any.
+If Wi-Fi setup fails, the panel retries the previously saved network, if any.
 It also reconnects automatically after a connection loss. Each panel keeps
 its own Wi-Fi details across restarts and normal firmware updates.
+
+## Reset S3 panel settings and keep Wi-Fi
+
+Close the serial monitor, connect the S3 over USB and run these commands
+from the repository root with ESP-IDF installed. The first command previews
+the keys. The second clears all saved panel preferences except Wi-Fi,
+including Bluetooth sharing permissions. Both commands restart the panel.
+
+```bash
+./tools/reset-settings.sh s3 --keep-wifi --dry-run
+./tools/reset-settings.sh s3 --keep-wifi
+```
+
+Append `--port YOUR_PORT` if multiple USB serial devices are connected.
+The tool checks the S3 partition layout and saved Wi-Fi record. It keeps
+the NVS image in memory, rewrites only changed NVS pages and verifies the
+result. Keep power and USB connected throughout. Losing power during a page
+write can also lose Wi-Fi. Firmware and OTA slots are unchanged.
+
+When Wi-Fi reconnects, tap **Next** in the wizard. Retained preferences on
+an external MQTT broker can return once you reconnect to it.
 
 ## S3 OTA partition layout
 

@@ -49,10 +49,18 @@ JNIEXPORT jint JNICALL Java_org_aquarea_panel_Panel_init(JNIEnv *env, jclass typ
     lv_init();
     lv_tick_set_cb(ticks);
     lv_display_t *display = lv_display_create(SIDE, SIDE);
+    if (!display) {
+        lv_deinit();
+        return 0;
+    }
     lv_display_set_color_format(display, LV_COLOR_FORMAT_RGB565);
     lv_display_set_buffers(display, frame, NULL, sizeof(frame), LV_DISPLAY_RENDER_MODE_DIRECT);
     lv_display_set_flush_cb(display, flush);
     pointer = lv_indev_create();
+    if (!pointer) {
+        lv_deinit();
+        return 0;
+    }
     lv_indev_set_type(pointer, LV_INDEV_TYPE_POINTER);
     lv_indev_set_read_cb(pointer, read_touch);
     panel_settings_init();

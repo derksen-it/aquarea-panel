@@ -140,6 +140,7 @@ int main(void) {
         cJSON_AddBoolToObject(root, "room_known", room.temperature.known);
         cJSON_AddStringToObject(root, "host", state.host);
         cJSON_AddBoolToObject(root, "mqtt_external", state.mqtt_external);
+        cJSON_AddBoolToObject(root, "broker_configured", state.broker_configured);
         cJSON_AddStringToObject(root, "mqtt_address", state.mqtt_address);
         cJSON_AddNumberToObject(root, "mqtt_revision", state.mqtt_revision);
         panel_room_control_input_t input;
@@ -299,6 +300,18 @@ class SettingsTest(unittest.TestCase):
             restored = self.command(self.probe())
             self.assertFalse(restored["dhw"])
 
+    def test_first_run_and_legacy_internal_broker(self):
+        probe = self.probe()
+        self.assertFalse(self.command(probe)["broker_configured"])
+        self.assertTrue(self.command(probe, "save 127.0.0.1:1")["ok"])
+        self.assertTrue(self.command(self.probe())["broker_configured"])
+        saved = Path(str(self.path) + ".mqtt")
+        saved.write_text("aquarea-settings-v1\nmqtt=setup\n")
+        interrupted = self.probe()
+        self.assertFalse(self.command(interrupted)["broker_configured"])
+        self.assertTrue(self.command(interrupted, "internal")["ok"])
+        self.assertTrue(self.command(self.probe())["broker_configured"])
+
     def test_mqtt_mode_address_validation_and_persistence(self):
         probe = self.probe()
         original = self.command(probe)
@@ -318,6 +331,17 @@ class SettingsTest(unittest.TestCase):
         self.assertEqual(restored['mqtt_address'], '[::1]:1883')
         self.assertFalse(self.command(probe, 'internal')['mqtt_external'])
         self.assertFalse(self.command(self.probe())['mqtt_external'])
+
+    def test_saved_mqtt_address_must_fit_before_normalization(self):
+        self.path.parent.mkdir(parents=True)
+        saved = Path(str(self.path) + '.mqtt')
+        for mode in ('internal', 'external'):
+            # Whitespace is trimmed by the parser, but the raw address is stored.
+            saved.write_text(f"aquarea-settings-v1\nmqtt={mode} {' ' * 120}localhost\n")
+            state = self.command(self.probe())
+            self.assertFalse(state['broker_configured'])
+            self.assertTrue(state['mqtt_external'])
+            self.assertEqual(state['mqtt_address'], '')
 
     def test_invalid_mqtt_configuration_does_not_enable_a_listener(self):
         self.path.parent.mkdir(parents=True)
@@ -661,9 +685,10 @@ class SettingsTest(unittest.TestCase):
     def test_host_validation_and_storage_failure(self):
         probe = self.probe()
         for host in ("http://user:password@heishamon.local", "https://heishamon.local",
+                     "/", "http://", "a..b", "a.-b", "a-.b", "192.168.1.999:80", "x" * 64,
                      "host/path", "host?topic=x", "host\x01", "host:0", "host:65536", "x" * 128):
             self.assertFalse(self.command(probe, "save " + host)["ok"], host)
-        for host in ("heishamon.local", "192.0.2.20", "localhost:8080", "[::1]:8080", ""):
+        for host in ("heishamon.local", "x" * 63 + ".local", "192.0.2.20", "localhost:8080", "[::1]:8080", ""):
             self.assertTrue(self.command(probe, "normalize " + host)["ok"], host)
         self.command(probe, "save heishamon.local")
         # A directory at the settings filename prevents atomic replacement.

@@ -8,6 +8,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "panel_wifi.h"
+#include "panel_settings.h"
 
 static const char *TAG = "panel_mqtt";
 static atomic_bool started;
@@ -17,7 +18,11 @@ static void broker_task(void *argument)
     (void)argument;
     for (;;) {
         panel_wifi_state_t state = panel_wifi_state();
-        if (state == PANEL_WIFI_CONNECTED) break;
+        if (state == PANEL_WIFI_CONNECTED) {
+            panel_settings_snapshot_t settings;
+            panel_settings_snapshot(&settings);
+            if (settings.broker_configured) break;
+        }
         if (state == PANEL_WIFI_FAILED) {
             ESP_LOGW(TAG, "MQTT broker unavailable: Wi-Fi failed to start");
             vTaskDelete(NULL);
