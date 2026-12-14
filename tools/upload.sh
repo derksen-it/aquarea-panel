@@ -23,7 +23,7 @@ else
     exit 2
 fi
 
-project_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+project_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 case "$profile" in
     p4) firmware="${project_dir}/build/p4/aquarea_panel.bin" ;;
     s3) firmware="${project_dir}/build/s3/aquarea_panel_s3.bin" ;;

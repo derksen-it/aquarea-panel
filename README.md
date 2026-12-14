@@ -747,14 +747,31 @@ The server validates the chip type and project before selecting the inactive slo
 Alternatively, upload an already built image from the terminal:
 
 ```bash
-./upload.sh p4 192.168.1.50
-./upload.sh s3 192.168.1.51
+./tools/upload.sh p4 192.168.1.50
+./tools/upload.sh s3 192.168.1.51
 ```
 
 Replace the address with your panel's address and choose its profile. Omitting
 the profile defaults to P4 for existing scripts. This command uploads the existing
 firmware; it does not build it. If an upload is interrupted, reconnect and check
 the firmware version before trying again.
+
+### Automatic S3 updates with GitHub Actions
+
+On a push to `main` or a manual run on `main`, the self-hosted Linux runner
+updates the S3 after the desktop tests and both firmware builds succeed.
+The Android tablet can be offline. The OTA job uses the S3 application from
+that workflow run. It never uploads to the P4.
+
+On the runner, create `~/Projects/etc/aquarea-panel/s3` next to `tablet`.
+Put the S3's IPv4 address on one line, for example `192.168.1.51`. Keep
+this file outside Git and reserve the address in your DHCP server.
+The runner needs `curl`, `jq` and HTTP access to the panel on the trusted LAN.
+Run `./tools/deploy-s3.sh` to deploy an existing S3 build using the same file.
+
+The job checks the panel type and readiness, uploads once, then waits up
+to two minutes for the other OTA slot to report a successful startup. If the
+job fails, check the panel before rerunning it.
 
 ## Common questions
 
@@ -840,7 +857,7 @@ debugging address and the device serial separated by a space, for example
 Wireless debugging screen. The pairing dialog uses a temporary port.
 If the configured connection fails, the installer looks for another ADB
 connection port advertised for the same IP address and serial via mDNS.
-Run `./install-android.sh` to build, verify the
+Run `./tools/deploy-android.sh` to build, verify the
 device serial, install and launch the app.
 
 ### Connect the tablet

@@ -15,8 +15,9 @@ class UploadScriptTest(unittest.TestCase):
         self.temporary = tempfile.TemporaryDirectory(prefix="aquarea-curl-test-")
         self.addCleanup(self.temporary.cleanup)
         self.root = Path(self.temporary.name)
-        self.script = self.root / "upload.sh"
-        shutil.copy2(Path(__file__).resolve().parents[1] / "upload.sh", self.script)
+        self.script = self.root / "tools/upload.sh"
+        self.script.parent.mkdir()
+        shutil.copy2(Path(__file__).resolve().parents[1] / "tools/upload.sh", self.script)
         self.firmware = self.root / "build/p4/aquarea_panel.bin"
         self.firmware.parent.mkdir(parents=True)
         self.data = bytes(range(256)) * 16

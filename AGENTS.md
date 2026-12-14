@@ -362,7 +362,7 @@ context in future sessions; later user instructions take precedence.
   The repository root contains only shared files and
   directories. Do not mix these configurations or use `set-target` to switch chips
   within the same build directory.
-- `upload.sh [p4|s3] <ip-address|url>` uses curl to upload only the selected build
+- `tools/upload.sh [p4|s3] <ip-address|url>` uses curl to upload only the selected build
   (`build/p4/aquarea_panel.bin` or `build/s3/aquarea_panel_s3.bin`); omitted profile
   defaults to P4 for backward compatibility. **This script must not build firmware** or activate
   ESP-IDF. No automatic retries; check an uncertain outcome before trying again.
@@ -726,8 +726,8 @@ context in future sessions; later user instructions take precedence.
   migrate partitions by uploading only an application image. Do not flash or
   erase a board without explicit authorization. Reserved SPIFFS remains unused,
   with no history, SD logging or database added.
-- upload.sh accepts an explicit p4/s3 profile; its original address-only form
-  still selects P4. Never build inside upload.sh, guess another profile, or
+- tools/upload.sh accepts an explicit p4/s3 profile; its original address-only form
+  still selects P4. Never build inside tools/upload.sh, guess another profile, or
   automatically retry an upload after an uncertain result.
 - The user explicitly requested the S3 validation build. It passed with IDF
   6.1.1: application 1,275,584 bytes; both generated application and bootloader

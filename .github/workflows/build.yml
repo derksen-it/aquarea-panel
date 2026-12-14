@@ -1,4 +1,4 @@
-name: Build panels, test and install Android
+name: Build panels, test, install Android and update S3
 
 on:
   push:
@@ -24,7 +24,7 @@ jobs:
         run: |
           key="$HOME/Projects/etc/aquarea-panel/debug.keystore"
           test -s "$key" || { echo "::error::Missing signing key at $key"; exit 1; }
-          ./install-android.sh
+          ./tools/deploy-android.sh
 
   desktop:
     name: Desktop build and tests
@@ -61,10 +61,18 @@ jobs:
         run: |
           # Clang includes the sanitizer runtimes missing from the runner's GCC installation.
           export HOST_CC="${HOST_CC:-clang}"
+          run_panel_test() (
+            if [[ "$1" == tests/test_reset_settings.py ]]; then
+              # The NVS image tests use esptool and the IDF partition generator.
+              source "$IDF_PATH/export.sh" && python "$1"
+            else
+              .venv/bin/python "$1"
+            fi
+          )
           failed=0
           for test in tests/test_*.py; do
             echo "::group::$test"
-            .venv/bin/python "$test" || { echo "::error::$test failed"; failed=1; }
+            run_panel_test "$test" || { echo "::error::$test failed"; failed=1; }
             echo "::endgroup::"
           done
           exit "$failed"
@@ -87,3 +95,36 @@ jobs:
       - *locate-idf
       - name: Build firmware
         run: ./build.sh ${{ matrix.target }}
+
+      - name: Save S3 firmware for OTA
+        if: matrix.target == 's3' && needs.desktop.result == 'success'
+        uses: actions/upload-artifact@v4
+        with:
+          name: s3-firmware
+          path: build/s3/aquarea_panel_s3.bin
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 1
+
+  ota-s3:
+    name: Update S3 over Wi-Fi
+    needs: [desktop, firmware]
+    # The tablet may be offline. Require all tests and both firmware matrix jobs.
+    if: >-
+      ${{ !cancelled() && github.ref == 'refs/heads/main' &&
+          needs.desktop.result == 'success' && needs.firmware.result == 'success' }}
+    runs-on: [self-hosted, Linux, X64]
+    concurrency:
+      group: ota-s3
+      cancel-in-progress: false
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: s3-firmware
+          path: build/s3
+      - name: Upload once and verify S3 startup
+        run: ./tools/deploy-s3.sh

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
-cd -- "$(dirname -- "${BASH_SOURCE[0]}")"
+cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
 
 config="$HOME/Projects/etc/aquarea-panel/tablet"
 if [[ ! -r "$config" ]] || ! read -r tablet serial < "$config" || [[ -z "$tablet" || -z "$serial" ]]; then
