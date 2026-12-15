@@ -351,19 +351,28 @@ static bool meter_shared(const char *topic)
     return false;
 }
 
+bool panel_room_topic_visible(const panel_room_snapshot_t *view, size_t index, uint64_t now)
+{
+    if (!view || index >= view->count) return false;
+    const panel_room_sensor_t *entry = &view->sensors[index];
+    return (entry->visible_until_ms && now <= entry->visible_until_ms) ||
+           !strcmp(entry->topic, view->selected);
+}
+
 /* Keep the ordinary MQTT and Meter Plus quotas independent. When the meter
  * quota fills, make room for a saved publisher before an incidental reading. */
-static size_t discovery_slot(const panel_room_snapshot_t *source, const char *topic)
+static size_t discovery_slot(const panel_room_snapshot_t *source, const char *topic, uint64_t now)
 {
-    if (source == &target_model)
-        return source->count < PANEL_ROOM_SENSOR_MAX ? source->count : SIZE_MAX;
     bool meter = panel_room_meter_id(topic) != NULL;
     size_t count = 0, expired = SIZE_MAX, oldest = SIZE_MAX, selected = SIZE_MAX;
     for (size_t i = 0; i < source->count; ++i) {
         const panel_room_sensor_t *entry = &source->sensors[i];
         if ((panel_room_meter_id(entry->topic) != NULL) != meter) continue;
         ++count;
-        if (!meter) continue;
+        if (!meter) {
+            if (!panel_room_topic_visible(source, i, now)) expired = i;
+            continue;
+        }
         if (!entry->temperature.known && !entry->local_meter) expired = i;
         if (meter_shared(entry->topic)) continue;
         if (!strcmp(entry->topic, source->selected)) {
@@ -373,8 +382,8 @@ static size_t discovery_slot(const panel_room_snapshot_t *source, const char *to
         if (oldest == SIZE_MAX || entry->temperature.updated_ms < source->sensors[oldest].temperature.updated_ms)
             oldest = i;
     }
-    if (expired != SIZE_MAX) return expired;
     if (count < PANEL_ROOM_SENSOR_MAX) return source->count;
+    if (expired != SIZE_MAX) return expired;
     if (!meter) return SIZE_MAX;
     if (meter_shared(topic) && oldest == SIZE_MAX) {
         /* All remaining slots are shared except the selected, unshared meter.
@@ -423,13 +432,14 @@ static bool external_receive_locked(panel_room_snapshot_t *source, const char *t
     /* Invalid new publications do not fill the discovery list. */
     if (index == source->count) {
         if (!valid) return true;
-        index = discovery_slot(source, topic);
+        index = discovery_slot(source, topic, now);
         if (index == SIZE_MAX) return true;
         if (index == source->count) ++source->count;
         memset(&source->sensors[index], 0, sizeof(source->sensors[index]));
         strcpy(source->sensors[index].topic, topic);
     }
     source->sensors[index].temperature = reading;
+    if (valid) source->sensors[index].visible_until_ms = now + 15 * 60 * 1000;
     return true;
 }
 

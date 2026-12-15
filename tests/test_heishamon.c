@@ -584,12 +584,55 @@ static void test_learned_offsets(void)
     assert(!panel_sun_down(summer + 20*3600) && panel_sun_down(summer + 21*3600));
 }
 
+static void test_topic_visibility(bool target)
+{
+    const char *suffix = target ? "target_temperature" : "temperature";
+    bool (*select_topic)(const char *) = target ? panel_target_select : panel_room_select;
+    assert(select_topic(""));
+    const uint64_t start = 86400000;
+    char topic[80];
+    for (unsigned i = 0; i < PANEL_ROOM_SENSOR_MAX; ++i) {
+        snprintf(topic, sizeof(topic), "sensors/fresh%u/%s", i, suffix);
+        assert(panel_heishamon_receive(topic, "20", 2, start));
+    }
+    assert(select_topic(topic));
+    panel_room_snapshot_t view;
+    if (target) panel_target_snapshot(&view);
+    else panel_room_snapshot(start, &view);
+    assert(view.count == PANEL_ROOM_SENSOR_MAX);
+    for (size_t i = 0; i < view.count; ++i) {
+        assert(panel_room_topic_visible(&view, i, start + 900000));
+        assert(panel_room_topic_visible(&view, i, start + 900001) == !strcmp(view.sensors[i].topic, topic));
+    }
+    char next[80];
+    snprintf(next, sizeof(next), "sensors/new/%s", suffix);
+    assert(panel_heishamon_receive(next, "21", 2, start + 900001));
+    assert(select_topic(""));
+    if (target) panel_target_snapshot(&view);
+    else panel_room_snapshot(start + 900001, &view);
+    size_t visible = 0;
+    for (size_t i = 0; i < view.count; ++i) {
+        if (!panel_room_topic_visible(&view, i, start + 900001)) continue;
+        assert(!strcmp(view.sensors[i].topic, next));
+        ++visible;
+    }
+    assert(visible == 1);
+    assert(panel_heishamon_receive(topic, "20", 2, start + 900002));
+    if (target) panel_target_snapshot(&view);
+    else panel_room_snapshot(start + 900002, &view);
+    size_t index = 0;
+    while (index < view.count && strcmp(view.sensors[index].topic, topic)) ++index;
+    assert(panel_room_topic_visible(&view, index, start + 900002));
+}
+
 int main(void)
 {
     test_learned_offsets();
     test_shared_prevention();
     test_validation(); test_freshness(); test_cop(); test_counters_and_sensors(); test_real_power_profile();
     test_http_recovery(); test_http_missing_availability_race(); test_http_power_cycle_race(); test_independent_connections(); test_concurrent(); test_room_sensors(); test_target_topics(); test_room_control_input(); test_target_publication();
+    test_topic_visibility(false);
+    test_topic_visibility(true);
     puts("HeishaMon parsing, expiry, COP, HTTP recovery, and concurrent access passed.");
     return 0;
 }

@@ -429,6 +429,10 @@ the reading to `sensors/living_room/temperature` and the target to
 older `thermostat/` selections. Update external publishers and subscribers to
 use the new `sensors/` prefix.
 
+Both lists hide unselected topics more than 15 minutes after the last valid
+update received by the panel. Each selected topic stays visible, even after
+a restart. A new valid update makes a hidden topic available again.
+
 Tap **CV** for a full-screen layout with live room temperature, room target and
 all heating controls visible together, without scrolling. Room target +/- applies
 and saves changes immediately. **Room target topic** selects a shared MQTT topic:

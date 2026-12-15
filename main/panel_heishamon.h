@@ -119,6 +119,8 @@ typedef struct {
     panel_hm_reading_t temperature;
     panel_meter_t meter;
     uint64_t radio_ms, published_ms;
+    /* Discovery lifetime is independent of control and local target edits. */
+    uint64_t visible_until_ms;
     bool local_meter;
 } panel_room_sensor_t;
 typedef struct {
@@ -144,6 +146,7 @@ void panel_room_snapshot(uint64_t now_ms, panel_room_snapshot_t *snapshot);
 /* Shared room target topics, independent of pump feedback. */
 bool panel_target_topic_valid(const char *topic);
 bool panel_target_select(const char *topic);
+bool panel_room_topic_visible(const panel_room_snapshot_t *view, size_t index, uint64_t now);
 void panel_target_snapshot(panel_room_snapshot_t *snapshot);
 void panel_target_local(int tenths);
 void panel_target_restore_shared(int tenths);

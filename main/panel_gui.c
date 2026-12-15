@@ -90,7 +90,7 @@ static void append_sensor_option(char *options, const char *topic, const panel_r
     strcat(options, name);
 }
 
-static void refresh_topic_options(lv_obj_t *dropdown, const panel_room_snapshot_t *view,
+static void refresh_topic_options(lv_obj_t *dropdown, const panel_room_snapshot_t *view, uint64_t now,
                                   char entries[][PANEL_ROOM_TOPIC_MAX + 1], size_t *count)
 {
     if (!dropdown || lv_dropdown_is_open(dropdown)) return;
@@ -100,8 +100,7 @@ static void refresh_topic_options(lv_obj_t *dropdown, const panel_room_snapshot_
     (*count) = 1;
     entries[0][0] = 0;
     for (size_t i = 0; i < view->count; ++i) {
-        if (panel_room_meter_id(view->sensors[i].topic) && !view->sensors[i].temperature.known &&
-            !view->sensors[i].local_meter) continue;
+        if (!panel_room_topic_visible(view, i, now)) continue;
         strcpy(entries[(*count)++], view->sensors[i].topic);
         append_sensor_option(options, view->sensors[i].topic, &view->sensors[i]);
     }
@@ -119,10 +118,11 @@ static void refresh_topic_options(lv_obj_t *dropdown, const panel_room_snapshot_
 
 static void refresh_sensor_options(void)
 {
-    panel_room_snapshot(panel_now_ms(), &room_view);
+    uint64_t now = panel_now_ms();
+    panel_room_snapshot(now, &room_view);
     panel_target_snapshot(&target_view);
-    refresh_topic_options(settings_sensor, &room_view, sensor_options, &sensor_option_count);
-    refresh_topic_options(settings_target, &target_view, target_options, &target_option_count);
+    refresh_topic_options(settings_sensor, &room_view, now, sensor_options, &sensor_option_count);
+    refresh_topic_options(settings_target, &target_view, now, target_options, &target_option_count);
 }
 
 #define BG       0x0C161C
