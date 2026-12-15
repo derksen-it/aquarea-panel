@@ -3,13 +3,23 @@
 **Heisha Panel is designed to monitor and control Panasonic Aquarea heat pumps through HeishaMon.**
 Adjust room and hot water temperatures and check power use on your local network.
 
+**Heisha Panel is designed to work independently, without Homey or any other
+home automation hub.** For a heat pump equipped with HeishaMon, the goal is
+to control room heating with just a Waveshare touchscreen board and a Bluetooth
+room temperature sensor. Heisha Panel currently supports the
+[SwitchBot Meter Plus](#use-a-switchbot-meter-plus). Support for other Bluetooth
+sensors is planned. The board reads the room temperature directly over Bluetooth
+and communicates with HeishaMon over Wi-Fi
+using either its built-in MQTT broker or an external MQTT broker.
+
 Build your own firmware for a Waveshare touchscreen panel on **Linux or macOS**.
-You can build the firmware without connecting a board. To use an Android tablet,
-skip the firmware setup and follow [Run on an Android tablet](#run-on-an-android-tablet).
+You can build the firmware without connecting a board.
 
 This project is still in development. It currently shows a thermostat home screen for space heating (CV) and hot water
 (TANK), with Wi-Fi, a built-in MQTT broker and wireless firmware updates on both boards.
 HeishaMon readings update the interface. Tap CV to open its live readings and heating controls.
+
+[View screenshots of Heisha Panel](https://heishapanel.net/)
 
 ## Choose your board
 
@@ -34,6 +44,9 @@ support the JD9365DA display variant.
 **Heisha Panel works best with a dedicated room temperature sensor.**
 Place it in the room you want to control so the panel can adjust heating
 based on the temperature there.
+
+Choose the SwitchBot for a standalone setup. The SONOFF sensor below is an
+optional alternative if you already have a Zigbee hub that can publish to MQTT.
 
 | Sensor | Wireless protocol | How the panel receives the temperature | Amazon (affiliate links) |
 | --- | --- | --- | --- |
