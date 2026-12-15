@@ -535,7 +535,7 @@ static void test_target_publication(void)
 static void test_shared_prevention(void)
 {
     reset();
-    const char *topic = "aquarea_panel/panasonic_heat_pump/prevent_tank_heating";
+    const char *topic = "heisha_panel/panasonic_heat_pump/prevent_tank_heating";
     bool enabled, publish;
     panel_prevention_set(false, false);
     assert(panel_prevention_get(&enabled, &publish, false) && !enabled && !publish);

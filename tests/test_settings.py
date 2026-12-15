@@ -33,7 +33,7 @@ HARNESS = r'''
 #include <string.h>
 #include <stdlib.h>
 static bool applied_dhw;
-static const char stop_topic[] = "aquarea_panel/panasonic_heat_pump/powerful_stop_on";
+static const char stop_topic[] = "heisha_panel/panasonic_heat_pump/powerful_stop_on";
 static char published_stop;
 static bool capture_stop(const char *topic, const char *payload) {
     if (!strcmp(topic, stop_topic)) published_stop = payload[0];
@@ -50,7 +50,7 @@ bool delayed_tank_save(const char *text) {
 void panel_control_set_tank_control(bool enabled) { applied_dhw = enabled; }
 int main(void) {
     setvbuf(stdout, NULL, _IONBF, 0);
-    const char *expiry = getenv("AQUAREA_TEST_STALE_MS");
+    const char *expiry = getenv("HEISHA_TEST_STALE_MS");
     panel_heishamon_configure("panasonic_heat_pump", expiry ? strtoull(expiry, NULL, 10) : 360000);
     panel_settings_init();
     char command[512];
@@ -193,7 +193,7 @@ class SettingsTest(unittest.TestCase):
                                 ("050,050,050,050,050,203,202,351,351,351", 0),
                                 ("050,050,050,050,050,203,203,351,351,352", 0),
                                 ("bad", 0)):
-            path.write_text(f"aquarea-settings-v1\ncurve_offsets={value}\n")
+            path.write_text(f"heisha-settings-v1\ncurve_offsets={value}\n")
             self.assertEqual(self.command(self.probe())["offset"], expected)
 
     def test_curve_auto_preference(self):
@@ -201,7 +201,7 @@ class SettingsTest(unittest.TestCase):
         self.assertFalse(self.command(probe)["curve_auto"])
         self.assertTrue(self.command(probe, "curve_auto 1")["curve_auto"])
         self.assertTrue(self.command(self.probe())["curve_auto"])
-        Path(str(self.path) + ".curve").write_text("aquarea-settings-v1\ncurve_auto=2\n")
+        Path(str(self.path) + ".curve").write_text("heisha-settings-v1\ncurve_auto=2\n")
         self.assertFalse(self.command(self.probe())["curve_auto"])
 
     def test_cv_margin(self):
@@ -211,7 +211,7 @@ class SettingsTest(unittest.TestCase):
         self.assertEqual(self.command(self.probe())["margin"], 3)
         for value in (0, -1, 301):
             self.assertFalse(self.command(probe, f"margin {value}")["ok"])
-        Path(str(self.path) + ".margin").write_text("aquarea-settings-v1\ncv_margin=bad\n")
+        Path(str(self.path) + ".margin").write_text("heisha-settings-v1\ncv_margin=bad\n")
         self.assertEqual(self.command(self.probe())["margin"], 2)
 
     def test_powerful_stop(self):
@@ -223,7 +223,7 @@ class SettingsTest(unittest.TestCase):
         for value in (-1, 301):
             self.assertFalse(self.command(probe, f"cutoff {value}")["ok"])
         self.assertEqual(self.command(self.probe())["boost"], 10)
-        Path(str(self.path) + ".stop").write_text("aquarea-settings-v1\npowerful_stop=301\n")
+        Path(str(self.path) + ".stop").write_text("heisha-settings-v1\npowerful_stop=301\n")
         self.assertEqual(self.command(self.probe())["cutoff"], 5)
 
     def test_powerful_threshold(self):
@@ -236,15 +236,15 @@ class SettingsTest(unittest.TestCase):
             self.assertFalse(self.command(probe, f"boost {value}")["ok"])
             self.assertEqual(self.command(probe)["boost"], 15)
         for text in ("", "7", "305", "1.5", "15\nextra", "15\x00"):
-            Path(str(self.path) + ".boost").write_text(f"aquarea-settings-v1\npowerful_delta={text}\n")
+            Path(str(self.path) + ".boost").write_text(f"heisha-settings-v1\npowerful_delta={text}\n")
             self.assertEqual(self.command(self.probe())["boost"], 10)
 
     def test_invalid_saved_tank_goal_never_adopts_lowered_pump_target(self):
         self.path.parent.mkdir(parents=True)
-        Path(str(self.path) + ".dhw").write_text("aquarea-settings-v1\ndhw_delay=1\n")
+        Path(str(self.path) + ".dhw").write_text("heisha-settings-v1\ndhw_delay=1\n")
         saved = Path(str(self.path) + ".tank")
         for value in (b"39", b"76", b"55.0", b"55\0extra", b"55\nextra", b"9" * 100):
-            saved.write_bytes(b"aquarea-settings-v1\ntank_target=" + value + b"\n")
+            saved.write_bytes(b"heisha-settings-v1\ntank_target=" + value + b"\n")
             probe = self.probe()
             self.assertEqual(self.command(probe)["tank_goal"], 55)
             self.assertEqual(self.command(probe, "mqtt main/DHW_Target_Temp 53")["tank_goal"], 55)
@@ -295,7 +295,7 @@ class SettingsTest(unittest.TestCase):
         self.assertFalse(disabled["dhw"])
         self.assertFalse(self.command(self.probe())["dhw"])
         saved = Path(str(self.path) + ".dhw")
-        for value in (b"aquarea-settings-v1\ndhw_delay=yes\n", b"bad header", b"aquarea-settings-v1\ndhw_delay=1\0extra\n"):
+        for value in (b"heisha-settings-v1\ndhw_delay=yes\n", b"bad header", b"heisha-settings-v1\ndhw_delay=1\0extra\n"):
             saved.write_bytes(value)
             restored = self.command(self.probe())
             self.assertFalse(restored["dhw"])
@@ -306,7 +306,7 @@ class SettingsTest(unittest.TestCase):
         self.assertTrue(self.command(probe, "save 127.0.0.1:1")["ok"])
         self.assertTrue(self.command(self.probe())["broker_configured"])
         saved = Path(str(self.path) + ".mqtt")
-        saved.write_text("aquarea-settings-v1\nmqtt=setup\n")
+        saved.write_text("heisha-settings-v1\nmqtt=setup\n")
         interrupted = self.probe()
         self.assertFalse(self.command(interrupted)["broker_configured"])
         self.assertTrue(self.command(interrupted, "internal")["ok"])
@@ -349,7 +349,7 @@ class SettingsTest(unittest.TestCase):
         saved = Path(str(self.path) + '.mqtt')
         for mode in ('internal', 'external'):
             # Whitespace is trimmed by the parser, but the raw address is stored.
-            saved.write_text(f"aquarea-settings-v1\nmqtt={mode} {' ' * 120}localhost\n")
+            saved.write_text(f"heisha-settings-v1\nmqtt={mode} {' ' * 120}localhost\n")
             state = self.command(self.probe())
             self.assertFalse(state['broker_configured'])
             self.assertTrue(state['mqtt_external'])
@@ -358,13 +358,13 @@ class SettingsTest(unittest.TestCase):
     def test_invalid_mqtt_configuration_does_not_enable_a_listener(self):
         self.path.parent.mkdir(parents=True)
         saved = Path(str(self.path) + '.mqtt')
-        for value in [b'aquarea-settings-v1\nmqtt=external \n', b'bad header',
-                      b'aquarea-settings-v1\nmqtt=external host\0extra\n']:
+        for value in [b'heisha-settings-v1\nmqtt=external \n', b'bad header',
+                      b'heisha-settings-v1\nmqtt=external host\0extra\n']:
             saved.write_bytes(value)
             self.assertTrue(self.command(self.probe())['mqtt_external'])
     @classmethod
     def setUpClass(cls):
-        cls.build = tempfile.TemporaryDirectory(prefix="aquarea-settings-test-")
+        cls.build = tempfile.TemporaryDirectory(prefix="heisha-settings-test-")
         source = Path(cls.build.name) / "probe.c"
         source.write_text(HARNESS)
         cls.binary = Path(cls.build.name) / "probe"
@@ -374,7 +374,7 @@ class SettingsTest(unittest.TestCase):
             "-Wall", "-Wextra", "-Werror", "-I", str(ROOT / "main"),
             "-I", str(DESKTOP / "_deps/panel_cjson-src"), str(source),
             "-Dpanel_settings_tank_save=delayed_tank_save", str(ROOT / "main/panel_settings.c"),
-            str(DESKTOP / "libaquarea_settings.a"), str(ROOT / "main/panel_heishamon.c"), str(DESKTOP / "libaquarea_cjson.a"),
+            str(DESKTOP / "libheisha_settings.a"), str(ROOT / "main/panel_heishamon.c"), str(DESKTOP / "libheisha_cjson.a"),
             *curl_flags, "-lm", "-o", str(cls.binary),
         ], check=True)
 
@@ -383,7 +383,7 @@ class SettingsTest(unittest.TestCase):
         cls.build.cleanup()
 
     def setUp(self):
-        self.directory = tempfile.TemporaryDirectory(prefix="aquarea-settings-data-")
+        self.directory = tempfile.TemporaryDirectory(prefix="heisha-settings-data-")
         self.path = Path(self.directory.name) / "subdir/settings.conf"
         self.probes, self.servers = [], []
         self.addCleanup(self.cleanup)
@@ -407,7 +407,7 @@ class SettingsTest(unittest.TestCase):
         probe = subprocess.Popen([str(self.binary)], text=True, bufsize=1,
                                  stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                  stderr=log if log is not None else subprocess.DEVNULL,
-                                 env=dict(os.environ, AQUAREA_SETTINGS_FILE=str(path or self.path), AQUAREA_TEST_STALE_MS=str(stale_ms)))
+                                 env=dict(os.environ, HEISHA_SETTINGS_FILE=str(path or self.path), HEISHA_TEST_STALE_MS=str(stale_ms)))
         self.probes.append(probe)
         return probe
 
@@ -514,7 +514,7 @@ class SettingsTest(unittest.TestCase):
     def test_legacy_target_selection(self):
         path = Path(str(self.path) + ".listen")
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text("aquarea-settings-v1\ntarget_topic=thermostat/office/target_temperature\n")
+        path.write_text("heisha-settings-v1\ntarget_topic=thermostat/office/target_temperature\n")
         probe = self.probe()
         self.assertEqual(self.command(probe)["listen_topic"], "sensors/office/target_temperature")
         self.assertFalse(self.command(probe, "listen thermostat/office/target_temperature")["ok"])
@@ -529,7 +529,7 @@ class SettingsTest(unittest.TestCase):
         self.assertTrue(self.command(probe, "listen ")["ok"])
         self.assertEqual(self.command(self.probe())["listen_topic"], "")
         for data in (b"sensors/a/target_temperature\x00junk", b"sensors/a/target_temperature\nextra", b"x" * 500):
-            Path(str(self.path) + ".listen").write_bytes(b"aquarea-settings-v1\ntarget_topic=" + data + b"\n")
+            Path(str(self.path) + ".listen").write_bytes(b"heisha-settings-v1\ntarget_topic=" + data + b"\n")
             self.assertEqual(self.command(self.probe())["listen_topic"], "")
 
     def test_local_room_target(self):
@@ -543,7 +543,7 @@ class SettingsTest(unittest.TestCase):
             self.assertFalse(self.command(probe, f"target {value}")["ok"])
             self.assertEqual(self.command(probe)["target"], 205)
         for data in (b"NaN", b"205.0", b"214748364799999", b"351", b"205\x00junk"):
-            Path(str(self.path) + ".target").write_bytes(b"aquarea-settings-v1\nroom_target=" + data + b"\n")
+            Path(str(self.path) + ".target").write_bytes(b"heisha-settings-v1\nroom_target=" + data + b"\n")
             self.assertFalse(self.command(self.probe())["target_set"])
 
     def test_meter_sharing_is_local_and_off_by_default(self):
@@ -557,7 +557,7 @@ class SettingsTest(unittest.TestCase):
         self.assertTrue(self.command(probe, "unshare AABBCCDDEEFF")["ok"])
         self.assertEqual(self.command(self.probe())["shared_meters"], ["112233445566"])
         for data in ("AABBCCDDEEFF,invalid", "AABBCCDDEEFF,", "AABBCCDDEEFF,AABBCCDDEEFF"):
-            Path(str(self.path) + ".ble").write_text("aquarea-settings-v1\nble_share=" + data + "\n")
+            Path(str(self.path) + ".ble").write_text("heisha-settings-v1\nble_share=" + data + "\n")
             self.assertEqual(self.command(self.probe())["shared_meters"], [])
 
     def test_room_sensor_persistence(self):
@@ -572,9 +572,9 @@ class SettingsTest(unittest.TestCase):
         self.assertTrue(self.command(probe, "room ")["ok"])
         self.assertEqual(self.command(self.probe())["room_topic"], "")
         room_path = Path(str(self.path) + ".room")
-        for data in (b"aquarea-settings-v1\nroom_sensor=sensors/a/temperature\x00garbage\n",
-                     b"aquarea-settings-v1\nroom_sensor=sensors/a/temperature\nextra\n",
-                     b"aquarea-settings-v1\nroom_sensor=sensors/" + b"a" * 200 + b"/temperature\n"):
+        for data in (b"heisha-settings-v1\nroom_sensor=sensors/a/temperature\x00garbage\n",
+                     b"heisha-settings-v1\nroom_sensor=sensors/a/temperature\nextra\n",
+                     b"heisha-settings-v1\nroom_sensor=sensors/" + b"a" * 200 + b"/temperature\n"):
             room_path.write_bytes(data)
             self.assertEqual(self.command(self.probe())["room_topic"], "")
 
@@ -714,12 +714,12 @@ class SettingsTest(unittest.TestCase):
         directory = Path(self.directory.name) / "xdg"
         environment = dict(os.environ, XDG_CONFIG_HOME=str(directory))
         environment.pop("HOME", None)
-        environment.pop("AQUAREA_SETTINGS_FILE", None)
+        environment.pop("HEISHA_SETTINGS_FILE", None)
         result = subprocess.run([str(self.binary)], input="save heishamon.local\nquit\n",
                                 capture_output=True, text=True, env=environment, timeout=5)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertTrue(json.loads(result.stdout)["ok"])
-        saved = directory / "aquarea-panel/settings.conf"
+        saved = directory / "heisha-panel/settings.conf"
         self.assertIn("heishamon=heishamon.local", saved.read_text())
         result = subprocess.run([str(self.binary)], input="status\nquit\n",
                                 capture_output=True, text=True, env=environment, timeout=5)
@@ -728,7 +728,7 @@ class SettingsTest(unittest.TestCase):
 
     def test_corrupted_configuration_is_not_accepted_as_a_host_prefix(self):
         self.path.parent.mkdir(parents=True)
-        header = b"aquarea-settings-v1\nheishamon="
+        header = b"heisha-settings-v1\nheishamon="
         for suffix in (b"good.local\x00bad.local\n", b"good.local\rbad.local\n",
                        b"good.local\nextra\n", b"x" * 300):
             with self.subTest(suffix=suffix):

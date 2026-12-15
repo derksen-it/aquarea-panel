@@ -49,7 +49,7 @@ int main(int argc, char **argv) {
 class SimulatorReconnectTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.temporary = tempfile.TemporaryDirectory(prefix="aquarea-reconnect-")
+        cls.temporary = tempfile.TemporaryDirectory(prefix="heisha-reconnect-")
         directory = Path(cls.temporary.name)
         source = directory / "broker.c"
         source.write_text(BROKER_SOURCE)
@@ -62,7 +62,7 @@ class SimulatorReconnectTest(unittest.TestCase):
             "-I", str(ROOT / "targets/desktop/mosquitto/compat"),
             "-I", str(component / "port/include"),
             "-I", str(component / "mosquitto/include"),
-            str(source), str(DESKTOP / "mosquitto/libaquarea_mosquitto.a"),
+            str(source), str(DESKTOP / "mosquitto/libheisha_mosquitto.a"),
             "-pthread", linker, "-o", str(cls.broker),
         ], check=True)
 

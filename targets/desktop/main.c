@@ -64,7 +64,7 @@ int main(int argc, char **argv)
         SDL_Quit();
         return EXIT_FAILURE;
     }
-    lv_sdl_window_set_title(display, "Aquarea Panel — Desktop");
+    lv_sdl_window_set_title(display, "Heisha Panel - Desktop");
     lv_sdl_window_set_resizeable(display, false);
     lv_sdl_mouse_create();
     lv_group_t *input_group = lv_group_create();

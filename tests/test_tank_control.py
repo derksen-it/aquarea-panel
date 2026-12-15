@@ -22,7 +22,7 @@ extern uint64_t panel_master_test_generation;
 static uint64_t now_ms = 100;
 static struct { char command[64]; int value; } sent[64];
 static int sends, publications, confirmed;
-int aquarea_test_clock(clockid_t clock, struct timespec *time) {
+int heisha_test_clock(clockid_t clock, struct timespec *time) {
     (void)clock; time->tv_sec = now_ms / 1000; time->tv_nsec = now_ms % 1000 * 1000000; return 0;
 }
 bool panel_mqtt_broker_publish_command(const char *topic, const char *payload, uint64_t deadline, uint64_t session) {
@@ -331,7 +331,7 @@ int main(int argc, char **argv) {
         feedback("Defrosting_State","0"); tick(); expect(1,"SetDHWTemp",55); return 0;
     }
     if (!strcmp(scenario,"offline_goal")) {
-        const char *topic = "aquarea_panel/pump/tank_target";
+        const char *topic = "heisha_panel/pump/tank_target";
         panel_heishamon_transport_lost();
         assert(panel_tank_goal_set(56));
         assert(panel_heishamon_receive_mqtt(topic,"50",2,now_ms,true));
@@ -413,7 +413,7 @@ int main(int argc, char **argv) {
     if (!strcmp(scenario,"follower")) {
         panel_master_test_allowed=false; tick(); assert(sends==0);
         assert(panel_tank_goal_set(56)); tick(); assert(publications==1 && sends==0);
-        assert(panel_heishamon_receive("aquarea_panel/pump/tank_target","57",2,now_ms)); tick();
+        assert(panel_heishamon_receive("heisha_panel/pump/tank_target","57",2,now_ms)); tick();
         assert(state().tank_target==57 && publications==1 && sends==0); return 0;
     }
     if (!strcmp(scenario,"minimum")) {
@@ -538,13 +538,13 @@ SCENARIOS = ("dispatch_equal", "dispatch_defrost", "dispatch_fault", "dispatch_t
              "func_cv_on", "func_cv_off", "func_cv_on_both_off", "func_cv_off_only", "func_tank_off_cv", "func_tank_on_cv",
              "func_tank_off_only", "func_tank_on_both_off", "func_tank_on_cool", "func_tank_off_cool", "func_tank_on_auto", "func_tank_off_auto",
              "func_follower_tank_off", "func_follower_cv_on", "auto_cv_without_tank", "manual_cv_pause")
-with tempfile.TemporaryDirectory(prefix="aquarea-tank-control-") as temporary:
+with tempfile.TemporaryDirectory(prefix="heisha-tank-control-") as temporary:
     directory = Path(temporary)
     source = directory / "test.c"
     source.write_text(HARNESS)
     binary = directory / "probe"
     subprocess.run([*shlex.split(os.environ.get("HOST_CC", "cc")), "-std=c11", "-D_POSIX_C_SOURCE=200809L",
-                    "-Dclock_gettime=aquarea_test_clock", "-Dtime=test_utc", "-Wall", "-Wextra", "-Werror", "-pthread",
+                    "-Dclock_gettime=heisha_test_clock", "-Dtime=test_utc", "-Wall", "-Wextra", "-Werror", "-pthread",
                     "-fsanitize=address,undefined", "-I", str(ROOT / "main"), str(source),
                     *(str(ROOT / "main" / name) for name in ("panel_control.c", "panel_heishamon.c")),
                     str(ROOT / "tests/panel_master_stub.c"), "-lm", "-o", str(binary)], check=True)

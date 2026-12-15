@@ -20,10 +20,10 @@
 
 #if CONFIG_IDF_TARGET_ESP32S3
 #define PANEL_OTA_CHIP_ID ESP_CHIP_ID_ESP32S3
-#define PANEL_OTA_FILENAME "aquarea_panel_s3.bin"
+#define PANEL_OTA_FILENAME "heisha_panel_s3.bin"
 #elif CONFIG_IDF_TARGET_ESP32P4
 #define PANEL_OTA_CHIP_ID ESP_CHIP_ID_ESP32P4
-#define PANEL_OTA_FILENAME "aquarea_panel.bin"
+#define PANEL_OTA_FILENAME "heisha_panel.bin"
 #else
 #error "OTA is supported only on the ESP32-P4 and ESP32-S3 profiles"
 #endif
@@ -134,7 +134,7 @@ static bool validate_header(void *context, const void *buffer)
                 sizeof(description.project_name)) != 0) {
         return false;
     }
-    ESP_LOGI(TAG, "Received Aquarea Panel version: %.32s", description.version);
+    ESP_LOGI(TAG, "Received Heisha Panel version: %.32s", description.version);
     return true;
 }
 

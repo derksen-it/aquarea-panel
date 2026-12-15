@@ -15,7 +15,7 @@ class DeployTest(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
-        self.config = self.root / "Projects/etc/aquarea-panel/s3"
+        self.config = self.root / "Projects/etc/heisha-panel/s3"
         self.config.parent.mkdir(parents=True)
         self.config.write_text("192.0.2.1\n")
         tools = self.root / "tools"
@@ -24,7 +24,7 @@ class DeployTest(unittest.TestCase):
         shutil.copy2(ROOT / "tools/deploy-s3.sh", self.script)
         self.environment = dict(os.environ, HOME=str(self.root), PATH=f"{tools}:{os.environ['PATH']}")
         self.uploads = self.root / "uploads"
-        self.before = dict(firmware="aquarea_panel_s3.bin", slot="ota_0", ready=True)
+        self.before = dict(firmware="heisha_panel_s3.bin", slot="ota_0", ready=True)
         for path, body in [
             (tools / "curl", '''test "${!#}" = http://192.0.2.1/api/status || exit 1
 head -1 replies
@@ -48,7 +48,7 @@ tail -n +2 replies > remaining && mv remaining replies'''),
         self.assertEqual(self.uploads.read_text(), "s3 192.0.2.1\n")
 
     def test_wrong_device_or_unready(self):
-        for info in (dict(self.before, firmware="aquarea_panel.bin"), dict(self.before, ready=False)):
+        for info in (dict(self.before, firmware="heisha_panel.bin"), dict(self.before, ready=False)):
             self.assertNotEqual(self.deploy(info).returncode, 0)
         self.assertFalse(self.uploads.exists())
 

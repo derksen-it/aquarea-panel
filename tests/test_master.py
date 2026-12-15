@@ -21,7 +21,7 @@ static uint64_t now_ms = 100;
 static bool ready, healthy = true;
 static int starts, sends, presence_sends;
 bool panel_mqtt_publish(const char *topic, const char *payload) {
-    assert(!strcmp(topic, "aquarea_panel/pump/presence"));
+    assert(!strcmp(topic, "heisha_panel/pump/presence"));
     assert(strlen(payload) == 32);
     ++presence_sends;
     return true;
@@ -54,7 +54,7 @@ bool panel_control_validate_cv_switch(const panel_hm_snapshot_t *view) {
 static const char *expected_payload = "3", *expected_command = "pump/commands/SetOperationMode";
 static uint64_t session = 1;
 static bool mqtt_live = true, slow_announcement, cancel_announcement;
-int aquarea_test_clock(clockid_t clock, struct timespec *time) {
+int heisha_test_clock(clockid_t clock, struct timespec *time) {
     (void)clock; time->tv_sec = now_ms / 1000; time->tv_nsec = (now_ms % 1000) * 1000000; return 0;
 }
 bool panel_heishamon_prefix(char *output, size_t capacity)
@@ -62,8 +62,8 @@ bool panel_heishamon_prefix(char *output, size_t capacity)
 bool panel_mqtt_lease_start(const char *host, int port, const char *id,
                             const char *topic, const char *online, const char *offline) {
     assert(!strcmp(host, "fixture") && port == 1883);
-    assert(strlen(id) == 22 && !strncmp(id, "aq-cv-", 6));
-    assert(!strcmp(topic, "aquarea_panel/pump/cv_master"));
+    assert(strlen(id) == 22 && !strncmp(id, "hp-cv-", 6));
+    assert(!strcmp(topic, "heisha_panel/pump/cv_master"));
     assert(strlen(online) == 39 && strlen(offline) == 40);
     ++starts; return true;
 }
@@ -146,12 +146,12 @@ int main(int argc, char **argv) {
     const char *peer = "online 11111111111111111111111111111111";
     for (unsigned i = 0; i < 20; ++i) {
         now_ms += 2000;
-        panel_master_receive("aquarea_panel/pump/cv_master", peer, strlen(peer), false);
+        panel_master_receive("heisha_panel/pump/cv_master", peer, strlen(peer), false);
         panel_master_tick("fixture", 1883);
         assert(starts == 1 && !panel_master_can_heat() && sends == 1);
     }
     panel_master_stop(); // A normal data reconnect cannot steal from a live peer.
-    panel_master_receive("aquarea_panel/pump/cv_master", peer, strlen(peer), false);
+    panel_master_receive("heisha_panel/pump/cv_master", peer, strlen(peer), false);
     panel_master_tick("fixture", 1883); assert(starts == 1);
     now_ms += 16000;
     panel_master_tick("fixture", 1883); assert(starts == 2 && panel_master_can_heat());
@@ -257,15 +257,15 @@ int main(int argc, char **argv) {
     uint64_t generation = state.generation;
     panel_master_stop();
     char own[48]; snprintf(own, sizeof(own), "online %s", state.self);
-    panel_master_receive("aquarea_panel/pump/cv_master", own, strlen(own), false);
+    panel_master_receive("heisha_panel/pump/cv_master", own, strlen(own), false);
     assert(!panel_master_can_heat()); // A retained claim cannot grant authority.
     panel_master_receive(NULL, peer, strlen(peer), false);
-    panel_master_receive("aquarea_panel/pump/cv_master", "online invalid", 14, false);
+    panel_master_receive("heisha_panel/pump/cv_master", "online invalid", 14, false);
     panel_master_join();
     panel_master_tick("fixture", 1883);
     panel_master_snapshot(&state);
     assert(starts == 3 && state.master && state.generation > generation);
-    const char *presence = "aquarea_panel/pump/presence";
+    const char *presence = "heisha_panel/pump/presence";
     const char *other = "0123456789abcdef0123456789abcdef";
     panel_presence_tick();
     panel_presence_tick();
@@ -273,7 +273,7 @@ int main(int argc, char **argv) {
     panel_master_receive(presence, state.self, 32, false);
     panel_master_receive(presence, other, 32, true);
     panel_master_receive(presence, other, 31, false);
-    panel_master_receive("aquarea_panel/other/presence", other, 32, false);
+    panel_master_receive("heisha_panel/other/presence", other, 32, false);
     panel_master_snapshot(&state);
     assert(state.online_count == 1);
     panel_master_receive(presence, other, 32, false);
@@ -295,12 +295,12 @@ int main(int argc, char **argv) {
     puts("Master state: takeover, reconnect, failover, validation and cancellation passed.");
 }
 '''
-with tempfile.TemporaryDirectory(prefix='aquarea-master-test-') as temporary:
+with tempfile.TemporaryDirectory(prefix='heisha-master-test-') as temporary:
     directory = Path(temporary)
     (directory / 'test.c').write_text(HARNESS)
     binary = directory / 'probe'
     subprocess.run([*shlex.split(os.environ.get('HOST_CC', 'cc')), '-std=c11', '-D_POSIX_C_SOURCE=200809L',
-        '-Dclock_gettime=aquarea_test_clock', '-Wall', '-Wextra', '-Werror', '-pthread',
+        '-Dclock_gettime=heisha_test_clock', '-Wall', '-Wextra', '-Werror', '-pthread',
         '-fsanitize=address,undefined', '-I', str(ROOT / 'main'), str(ROOT / 'main/panel_master.c'),
         str(directory / 'test.c'), '-lm', '-o', str(binary)], check=True)
     subprocess.run([str(binary)], check=True, timeout=5)

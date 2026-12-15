@@ -666,7 +666,7 @@ bool panel_tank_goal_topic(char *topic, size_t capacity)
 {
     if (!topic || !capacity) return false;
     pthread_mutex_lock(&mutex);
-    int length = snprintf(topic, capacity, "aquarea_panel/%s/tank_target", prefix);
+    int length = snprintf(topic, capacity, "heisha_panel/%s/tank_target", prefix);
     pthread_mutex_unlock(&mutex);
     return length > 0 && (size_t)length < capacity;
 }
@@ -809,7 +809,7 @@ bool panel_heishamon_receive_mqtt(const char *topic, const void *payload, size_t
     if (!topic || (!payload && length)) return false;
     if (pthread_mutex_lock(&mutex) != 0) return false;
     char goal_topic[PANEL_HEISHAMON_PREFIX_MAX + 48];
-    snprintf(goal_topic, sizeof(goal_topic), "aquarea_panel/%s/prevent_tank_heating", prefix);
+    snprintf(goal_topic, sizeof(goal_topic), "heisha_panel/%s/prevent_tank_heating", prefix);
     if (!strcmp(topic, goal_topic)) {
         const char *text = payload;
         if (length == 1 && (text[0] == '0' || text[0] == '1') &&
@@ -820,7 +820,7 @@ bool panel_heishamon_receive_mqtt(const char *topic, const void *payload, size_t
         pthread_mutex_unlock(&mutex);
         return true;
     }
-    snprintf(goal_topic, sizeof(goal_topic), "aquarea_panel/%s/tank_target", prefix);
+    snprintf(goal_topic, sizeof(goal_topic), "heisha_panel/%s/tank_target", prefix);
     if (!strcmp(topic, goal_topic)) {
         const unsigned char *text = payload;
         /* A retained subscription snapshot may arrive even after the last SUBACK.

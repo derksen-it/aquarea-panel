@@ -12,13 +12,13 @@ import unittest
 
 class UploadScriptTest(unittest.TestCase):
     def setUp(self):
-        self.temporary = tempfile.TemporaryDirectory(prefix="aquarea-curl-test-")
+        self.temporary = tempfile.TemporaryDirectory(prefix="heisha-curl-test-")
         self.addCleanup(self.temporary.cleanup)
         self.root = Path(self.temporary.name)
         self.script = self.root / "tools/upload.sh"
         self.script.parent.mkdir()
         shutil.copy2(Path(__file__).resolve().parents[1] / "tools/upload.sh", self.script)
-        self.firmware = self.root / "build/p4/aquarea_panel.bin"
+        self.firmware = self.root / "build/p4/heisha_panel.bin"
         self.firmware.parent.mkdir(parents=True)
         self.data = bytes(range(256)) * 16
         self.firmware.write_bytes(self.data)
@@ -69,7 +69,7 @@ class UploadScriptTest(unittest.TestCase):
         self.assertEqual(self.firmware.read_bytes(), self.data)
 
     def test_explicit_s3_uploads_only_s3_application(self):
-        s3 = self.root / "build/s3/aquarea_panel_s3.bin"
+        s3 = self.root / "build/s3/heisha_panel_s3.bin"
         s3.parent.mkdir(parents=True)
         payload = b"selected-s3-image" * 128
         s3.write_bytes(payload)
@@ -86,7 +86,7 @@ class UploadScriptTest(unittest.TestCase):
         self.assertEqual(requests[0][2], self.data)
         result = self.invoke("s3", f"127.0.0.1:{server.server_port}")
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn("build/s3/aquarea_panel_s3.bin", result.stderr)
+        self.assertIn("build/s3/heisha_panel_s3.bin", result.stderr)
         self.assertEqual(len(requests), 1)
 
     def test_invalid_profiles_and_missing_destination(self):
@@ -112,7 +112,7 @@ class UploadScriptTest(unittest.TestCase):
     def test_missing_firmware_does_not_build(self):
         self.firmware.unlink()
         # Never substitute S3 firmware or a stale build at the former P4 path.
-        for name in ["build/s3/aquarea_panel_s3.bin", "build/aquarea_panel.bin"]:
+        for name in ["build/s3/heisha_panel_s3.bin", "build/heisha_panel.bin"]:
             other = self.root / name
             other.parent.mkdir(parents=True, exist_ok=True)
             other.write_bytes(b"not-the-selected-p4-firmware")

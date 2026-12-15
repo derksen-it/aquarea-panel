@@ -1,4 +1,7 @@
-# Aquarea Panel
+# Heisha Panel
+
+**Heisha Panel is designed to monitor and control Panasonic Aquarea heat pumps through HeishaMon.**
+Adjust room and hot water temperatures and check power use on your local network.
 
 Build your own firmware for a Waveshare touchscreen panel on **Linux or macOS**.
 You can build the firmware without connecting a board. To use an Android tablet,
@@ -28,7 +31,7 @@ support the JD9365DA display variant.
 
 ## Room sensors used for testing
 
-**Aquarea Panel works best with a dedicated room temperature sensor.**
+**Heisha Panel works best with a dedicated room temperature sensor.**
 Place it in the room you want to control so the panel can adjust heating
 based on the temperature there.
 
@@ -95,9 +98,9 @@ Python 3.13 for Rocky Linux 9 is provided by
 
 ## 2. Get the project and ESP-IDF
 
-Clone or download **this repository** into a folder named `aquarea-panel`.
-The examples below place it at `~/esp/aquarea-panel`. If you download a ZIP,
-extract it and rename the extracted folder to `aquarea-panel`.
+Clone or download [Heisha Panel](https://github.com/derksen-it/heisha-panel) into a folder named `heisha-panel`.
+The examples below place it at `~/esp/heisha-panel`. If you download a ZIP,
+extract it and rename the extracted folder to `heisha-panel`.
 
 Download ESP-IDF next to it:
 
@@ -111,7 +114,7 @@ Your folders should now look like this:
 
 ```text
 esp/
-├── aquarea-panel/
+├── heisha-panel/
 └── esp-idf/
 ```
 
@@ -135,7 +138,7 @@ You do not need to replace your system Python or install Python packages with su
 Go to the project folder and choose **one** profile:
 
 ```bash
-cd "$HOME/esp/aquarea-panel"
+cd "$HOME/esp/heisha-panel"
 profile=p4
 ```
 
@@ -158,8 +161,8 @@ Your firmware is here:
 
 | Profile | Application firmware |
 | --- | --- |
-| P4 | `build/p4/aquarea_panel.bin` |
-| S3 | `build/s3/aquarea_panel_s3.bin` |
+| P4 | `build/p4/heisha_panel.bin` |
+| S3 | `build/s3/heisha_panel_s3.bin` |
 
 For later builds, you can also use `./build.sh p4` or `./build.sh s3` directly.
 Running `./build.sh` without an argument builds the desktop version.
@@ -168,7 +171,7 @@ In a new terminal, activate ESP-IDF again before using `idf.py` or `menuconfig`:
 
 ```bash
 source "$HOME/esp/esp-idf/export.sh"
-cd "$HOME/esp/aquarea-panel"
+cd "$HOME/esp/heisha-panel"
 profile=p4
 ```
 
@@ -338,14 +341,14 @@ An ordinary reconnect does not take control from a healthy master. If the master
 The common broker may be an external server, or one panel's internal broker with
 the other panels connecting to it in External broker mode. Separate internal
 brokers linked by forwarding do not share the broker's ownership session.
-Master announcements use retained `aquarea_panel/<prefix>/cv_master` messages and
+Master announcements use retained `heisha_panel/<prefix>/cv_master` messages and
 a two-second heartbeat. Losing broker connectivity disables CV switching.
 
 ### Shared settings
 
 Each panel keeps its own Wi-Fi credentials, MQTT broker mode and address,
 and Bluetooth **Share** checkboxes. Panels share the settings below under
-`aquarea_panel/<prefix>/` on that broker.
+`heisha_panel/<prefix>/` on that broker.
 
 | Topic suffix | Value |
 |---|---|
@@ -509,7 +512,7 @@ one automatic request. Unchanged readings and timeouts do not trigger retries.
 In Tank details, **Prevent unnecessary tank heating** enables independent tank
 regulation. It is off by default. You can change it on any panel. Panels on
 the same broker and HeishaMon prefix share this setting on
-`aquarea_panel/<prefix>/prevent_tank_heating` and save it locally. The retained
+`heisha_panel/<prefix>/prevent_tank_heating` and save it locally. The retained
 payload is `1` for On or `0` for Off. If the broker has no saved value, the
 master shares its local setting after two seconds. An offline edit is sent
 on reconnect if the panel has stayed powered on.
@@ -557,7 +560,7 @@ manual switches are separate from automatic tank regulation. Heat pump details
 shows **Pump tank target** and **Tank reheat delta** separately from the UI goal.
 
 UI tank goals are saved locally and exchanged as retained integer state on
-`aquarea_panel/<prefix>/tank_target`. Incoming goals never echo back. Followers
+`heisha_panel/<prefix>/tank_target`. Incoming goals never echo back. Followers
 can edit the shared goal. Only the master applies automatic temperatures.
 If you edit the goal offline, the panel keeps your pending change when MQTT
 reconnects and publishes it as soon as the broker is ready. An older retained
@@ -625,7 +628,7 @@ can issue a new request once its current inputs and pump status are valid.
 Hardware acceptance of these controls still needs validation on the installation.
 
 Use the same topic prefix on HeishaMon and the panel. Firmware settings are under
-**Aquarea Panel > HeishaMon MQTT topic prefix** and **HeishaMon value expiry** in
+**Heisha Panel > HeishaMon MQTT topic prefix** and **HeishaMon value expiry** in
 menuconfig. Desktop accepts `--prefix TOPIC` and `--stale-seconds SECONDS`.
 The default prefix is `panasonic_heat_pump`, with an expiry of 360 seconds. This
 allows HeishaMon's normal 300-second full-data republish interval. For the
@@ -741,8 +744,8 @@ After the first USB installation with Wi-Fi configured:
 1. Find `Update page: http://.../` in the device logs.
 2. Open that address in a browser on the same local network.
 3. Wait until the page says it is ready.
-4. Select the application for your board (`build/p4/aquarea_panel.bin` or
-   `build/s3/aquarea_panel_s3.bin`) and click **Install update**.
+4. Select the application for your board (`build/p4/heisha_panel.bin` or
+   `build/s3/heisha_panel_s3.bin`) and click **Install update**.
 5. Keep the panel powered until it restarts, then reopen the page to check its version.
 
 The update page has no password. Use it on a trusted local network. Upload only
@@ -768,7 +771,7 @@ updates the S3 after the desktop tests and both firmware builds succeed.
 The Android tablet can be offline. The OTA job uses the S3 application from
 that workflow run. It never uploads to the P4.
 
-On the runner, create `~/Projects/etc/aquarea-panel/s3` next to `tablet`.
+On the runner, create `~/Projects/etc/heisha-panel/s3` next to `tablet`.
 Put the S3's IPv4 address on one line, for example `192.168.1.51`. Keep
 this file outside Git and reserve the address in your DHCP server.
 The runner needs `curl`, `jq` and HTTP access to the panel on the trusted LAN.
@@ -836,11 +839,11 @@ sdkmanager "platform-tools" "platforms;android-36" "build-tools;36.0.0" "ndk;28.
 ```
 
 The first build downloads the pinned native dependencies. You can copy
-`build/android/aquarea-panel-arm64-v8a.apk` to an ARM64 tablet and open it
+`build/android/heisha-panel-arm64-v8a.apk` to an ARM64 tablet and open it
 there, or use ADB with USB debugging enabled.
 
 ```bash
-adb install -r build/android/aquarea-panel-arm64-v8a.apk
+adb install -r build/android/heisha-panel-arm64-v8a.apk
 ```
 
 The default build targets ARM64. For a 32-bit ARM tablet, run
@@ -848,7 +851,7 @@ The default build targets ARM64. For a 32-bit ARM tablet, run
 use `ANDROID_ABI=x86_64`. Each APK name includes its ABI.
 
 This is a locally signed debug APK. Keep a private backup of
-`~/Projects/etc/aquarea-panel/debug.keystore` outside the repository.
+`~/Projects/etc/heisha-panel/debug.keystore` outside the repository.
 Updates must use the same signing key to keep the existing installation
 and its app-private settings. The tablet uses Android app updates instead
 of the ESP32 firmware uploader.
@@ -856,7 +859,7 @@ of the ESP32 firmware uploader.
 ### Wireless installation
 
 Pair the tablet once with ADB on each installing machine. Create
-`~/Projects/etc/aquarea-panel/tablet` with one line containing the wireless
+`~/Projects/etc/heisha-panel/tablet` with one line containing the wireless
 debugging address and the device serial separated by a space, for example
 `192.0.2.10:40000 EXAMPLE123`. Use the connection port shown on the
 Wireless debugging screen. The pairing dialog uses a temporary port.
@@ -880,7 +883,7 @@ address and tap the checkmark or **Back**. The address stays empty after
 restarting the app.
 
 Press Home to leave the panel running. A foreground service keeps the
-network workers active while the interface is hidden. Remove Aquarea Panel
+network workers active while the interface is hidden. Remove Heisha Panel
 from Recents to stop it. Android power management and network interruptions
 can still suspend communication. Keep a wall tablet powered and the panel
 visible for continuous operation. Open the app again after a tablet restart.
@@ -905,7 +908,7 @@ From the project directory:
 
 ```bash
 ./build.sh desktop
-./build/desktop/aquarea_panel_desktop --p4
+./build/desktop/heisha_panel_desktop --p4
 ```
 
 You can also build with `./build.sh` (desktop is the default).
@@ -923,7 +926,7 @@ For a three-second rendering check without a graphical session:
 
 ```bash
 SDL_VIDEODRIVER=dummy SDL_RENDER_DRIVER=software \
-  ./build/desktop/aquarea_panel_desktop --p4 --smoke-test
+  ./build/desktop/heisha_panel_desktop --p4 --smoke-test
 ```
 
 This checks startup and rendering, not real touch input or board performance.
@@ -980,11 +983,11 @@ affect their own indicators. Heat pump faults appear separately below the title.
 The address persists across restarts. On ESP32 it is stored in NVS; downloaded
 values remain in RAM only. Desktop stores the address in:
 
-- macOS: `~/Library/Application Support/Aquarea Panel/settings.conf`
-- Linux: `$XDG_CONFIG_HOME/aquarea-panel/settings.conf`, falling back to
-  `~/.config/aquarea-panel/settings.conf` when that variable is unset.
+- macOS: `~/Library/Application Support/Heisha Panel/settings.conf`
+- Linux: `$XDG_CONFIG_HOME/heisha-panel/settings.conf`, falling back to
+  `~/.config/heisha-panel/settings.conf` when that variable is unset.
 
-Use `AQUAREA_SETTINGS_FILE=/path/to/settings.conf` to select an isolated desktop
+Use `HEISHA_SETTINGS_FILE=/path/to/settings.conf` to select an isolated desktop
 configuration, for example during testing. The desktop saves by atomically
 replacing a private configuration file. MQTT command-line options are
 not persisted by this settings screen.

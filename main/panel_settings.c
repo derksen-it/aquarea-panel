@@ -555,7 +555,7 @@ void panel_settings_init(void)
         *state.host ? "Waiting to load HeishaMon settings" : "Set a HeishaMon address to read settings");
     char prefix[PANEL_HEISHAMON_PREFIX_MAX + 1];
     panel_heishamon_prefix(prefix, sizeof(prefix));
-    snprintf(sync_root, sizeof(sync_root), "aquarea_panel/%s/", prefix);
+    snprintf(sync_root, sizeof(sync_root), "heisha_panel/%s/", prefix);
     memset(prefs, 0, sizeof(prefs));
     strcpy(prefs[HOST].value, state.host);
     if (room_valid) strcpy(prefs[SENSOR].value, topic);

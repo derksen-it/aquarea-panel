@@ -35,14 +35,14 @@ static void read_touch(lv_indev_t *device, lv_indev_data_t *data)
     data->state = pressed ? LV_INDEV_STATE_PRESSED : LV_INDEV_STATE_RELEASED;
 }
 
-JNIEXPORT jint JNICALL Java_org_aquarea_panel_Panel_init(JNIEnv *env, jclass type, jstring path)
+JNIEXPORT jint JNICALL Java_org_heisha_panel_Panel_init(JNIEnv *env, jclass type, jstring path)
 {
     (void)type;
     dirty = true;
     if (initialized) return SIDE;
     const char *file = (*env)->GetStringUTFChars(env, path, NULL);
     if (!file) return 0;
-    int result = setenv("AQUAREA_SETTINGS_FILE", file, 1);
+    int result = setenv("HEISHA_SETTINGS_FILE", file, 1);
     (*env)->ReleaseStringUTFChars(env, path, file);
     if (result || !panel_heishamon_configure(PANEL_HEISHAMON_DEFAULT_PREFIX,
                                             PANEL_HEISHAMON_DEFAULT_STALE_MS)) return 0;
@@ -69,7 +69,7 @@ JNIEXPORT jint JNICALL Java_org_aquarea_panel_Panel_init(JNIEnv *env, jclass typ
     return SIDE;
 }
 
-JNIEXPORT void JNICALL Java_org_aquarea_panel_Panel_touch(JNIEnv *env, jclass type, jint x, jint y,
+JNIEXPORT void JNICALL Java_org_heisha_panel_Panel_touch(JNIEnv *env, jclass type, jint x, jint y,
                                                          jboolean down, jboolean cancel)
 {
     (void)env;
@@ -82,7 +82,7 @@ JNIEXPORT void JNICALL Java_org_aquarea_panel_Panel_touch(JNIEnv *env, jclass ty
     lv_indev_read(pointer);
 }
 
-JNIEXPORT jboolean JNICALL Java_org_aquarea_panel_Panel_render(JNIEnv *env, jclass type, jobject bitmap)
+JNIEXPORT jboolean JNICALL Java_org_heisha_panel_Panel_render(JNIEnv *env, jclass type, jobject bitmap)
 {
     (void)type;
     lv_timer_handler();
@@ -100,7 +100,7 @@ JNIEXPORT jboolean JNICALL Java_org_aquarea_panel_Panel_render(JNIEnv *env, jcla
 }
 
 /* Serialized by the service executor. Never join network workers on the UI thread. */
-JNIEXPORT jboolean JNICALL Java_org_aquarea_panel_Panel_start(JNIEnv *env, jclass type)
+JNIEXPORT jboolean JNICALL Java_org_heisha_panel_Panel_start(JNIEnv *env, jclass type)
 {
     (void)env;
     (void)type;
@@ -110,7 +110,7 @@ JNIEXPORT jboolean JNICALL Java_org_aquarea_panel_Panel_start(JNIEnv *env, jclas
     return JNI_FALSE;
 }
 
-JNIEXPORT void JNICALL Java_org_aquarea_panel_Panel_stop(JNIEnv *env, jclass type)
+JNIEXPORT void JNICALL Java_org_heisha_panel_Panel_stop(JNIEnv *env, jclass type)
 {
     (void)env;
     (void)type;

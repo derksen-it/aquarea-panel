@@ -1,4 +1,4 @@
-package org.aquarea.panel;
+package org.heisha.panel;
 
 import android.app.Notification;
 import android.app.NotificationChannel;
@@ -25,7 +25,7 @@ public final class PanelService extends Service {
                                                        PendingIntent.FLAG_IMMUTABLE);
         startForeground(1, new Notification.Builder(this, CHANNEL)
             .setSmallIcon(android.R.drawable.stat_notify_sync)
-            .setContentTitle("Aquarea Panel")
+            .setContentTitle("Heisha Panel")
             .setContentText("Panel running. Remove it from Recents to stop.")
             .setContentIntent(open).setOngoing(true).build());
         workers.execute(() -> {

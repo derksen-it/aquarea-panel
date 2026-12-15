@@ -2,7 +2,7 @@
 set -euo pipefail
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
 
-config="$HOME/Projects/etc/aquarea-panel/tablet"
+config="$HOME/Projects/etc/heisha-panel/tablet"
 if [[ ! -r "$config" ]] || ! read -r tablet serial < "$config" || [[ -z "$tablet" || -z "$serial" ]]; then
     echo "Expected HOST:PORT SERIAL on one line in $config" >&2
     exit 1
@@ -49,5 +49,5 @@ if ! find_tablet; then
     exit 1
 fi
 
-"${device[@]}" install --no-incremental -r build/android/aquarea-panel-arm64-v8a.apk
-"${device[@]}" shell am start -W -n org.aquarea.panel/.Panel
+"${device[@]}" install --no-incremental -r build/android/heisha-panel-arm64-v8a.apk
+"${device[@]}" shell am start -W -n org.heisha.panel/.Panel

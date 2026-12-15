@@ -1,4 +1,4 @@
-package org.aquarea.panel;
+package org.heisha.panel;
 
 import android.app.Activity;
 import android.content.Intent;

@@ -49,7 +49,7 @@ CONFIG_SPI_FLASH_SUPPORT_GD_CHIP=y
 CONFIG_ESPTOOLPY_FLASHSIZE_32MB=y
 CONFIG_ESPTOOLPY_FLASHSIZE="32MB"
 
-# Aquarea Panel: Wi-Fi through the onboard ESP32-C6, matching Waveshare's example.
+# Heisha Panel: Wi-Fi through the onboard ESP32-C6, matching Waveshare's example.
 CONFIG_ESP_WIFI_REMOTE_ENABLED=y
 CONFIG_SLAVE_IDF_TARGET_ESP32C6=y
 CONFIG_ESP_HOSTED_CP_TARGET_ESP32C6=y

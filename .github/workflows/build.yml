@@ -22,7 +22,7 @@ jobs:
 
       - name: Build, install and launch on the tablet
         run: |
-          key="$HOME/Projects/etc/aquarea-panel/debug.keystore"
+          key="$HOME/Projects/etc/heisha-panel/debug.keystore"
           test -s "$key" || { echo "::error::Missing signing key at $key"; exit 1; }
           ./tools/deploy-android.sh
 
@@ -101,7 +101,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: s3-firmware
-          path: build/s3/aquarea_panel_s3.bin
+          path: build/s3/heisha_panel_s3.bin
           if-no-files-found: error
           overwrite: true
           retention-days: 1

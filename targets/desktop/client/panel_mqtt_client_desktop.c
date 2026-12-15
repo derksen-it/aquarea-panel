@@ -93,7 +93,7 @@ static void on_connect(struct mosquitto *connection, void *argument, int result)
     (void)argument;
     if (result) { fprintf(stderr, "External MQTT CONNECT rejected (%d)\n", result); failed = true; return; }
     char topic[128];
-    snprintf(topic, sizeof(topic), "aquarea_panel/%s/#", pump_prefix);
+    snprintf(topic, sizeof(topic), "heisha_panel/%s/#", pump_prefix);
     if (mosquitto_subscribe(connection, NULL, topic, 0)) failed = true;
     const char *suffixes[] = {"main/#", "extra/#", "LWT"};
     for (unsigned i = 0; i < 3; ++i) {

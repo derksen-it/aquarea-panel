@@ -59,20 +59,20 @@ static struct curl_slist *resolve_mdns(const char *authority)
 
 static bool settings_path(char *path, size_t capacity)
 {
-    const char *override = getenv("AQUAREA_SETTINGS_FILE");
+    const char *override = getenv("HEISHA_SETTINGS_FILE");
     int count;
     if (override && *override) count = snprintf(path, capacity, "%s", override);
     else {
         const char *home = getenv("HOME");
 #ifdef __APPLE__
         if (!home || !*home) return false;
-        count = snprintf(path, capacity, "%s/Library/Application Support/Aquarea Panel/settings.conf", home);
+        count = snprintf(path, capacity, "%s/Library/Application Support/Heisha Panel/settings.conf", home);
 #else
         const char *xdg = getenv("XDG_CONFIG_HOME");
-        if (xdg && *xdg == '/') count = snprintf(path, capacity, "%s/aquarea-panel/settings.conf", xdg);
+        if (xdg && *xdg == '/') count = snprintf(path, capacity, "%s/heisha-panel/settings.conf", xdg);
         else {
             if (!home || !*home) return false;
-            count = snprintf(path, capacity, "%s/.config/aquarea-panel/settings.conf", home);
+            count = snprintf(path, capacity, "%s/.config/heisha-panel/settings.conf", home);
         }
 #endif
     }
@@ -90,7 +90,7 @@ static bool storage_load(char *host, size_t capacity, const char *key, const cha
     char buffer[256];
     size_t length = fread(buffer, 1, sizeof(buffer) - 1, file);
     char header[64];
-    snprintf(header, sizeof(header), "aquarea-settings-v1\n%s=", key);
+    snprintf(header, sizeof(header), "heisha-settings-v1\n%s=", key);
     size_t header_length = strlen(header);
     bool ok = !ferror(file) && length < sizeof(buffer) - 1 && length >= header_length &&
               !memchr(buffer, 0, length) && !memcmp(buffer, header, header_length);
@@ -129,7 +129,7 @@ static bool storage_save(const char *host, const char *key, const char *suffix)
     if (descriptor < 0) return false;
     FILE *file = fdopen(descriptor, "w");
     if (!file) { close(descriptor); unlink(temporary); return false; }
-    bool ok = fprintf(file, "aquarea-settings-v1\n%s=%s\n", key, host) > 0;
+    bool ok = fprintf(file, "heisha-settings-v1\n%s=%s\n", key, host) > 0;
     if (fflush(file) != 0 || fsync(descriptor) != 0) ok = false;
     if (fclose(file) != 0) ok = false;
     if (ok && rename(temporary, path) != 0) ok = false;

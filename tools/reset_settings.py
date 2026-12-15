@@ -1,4 +1,4 @@
-"""Reset Aquarea Panel preferences while retaining the S3's Wi-Fi credentials."""
+"""Reset Heisha Panel preferences while retaining the S3's Wi-Fi credentials."""
 import argparse
 import os
 from pathlib import Path
@@ -110,7 +110,7 @@ def reset_device(esp, dry_run):
     table = gen_esp32part.PartitionTable.from_csv((ROOT / "targets/s3/partitions.csv").read_text())
     expected = table.to_binary()
     require(esptool.read_flash(esp, TABLE_OFFSET, len(expected), no_progress=True) == expected,
-            "Device partition table does not match the Aquarea Panel S3 profile.")
+            "Device partition table does not match the Heisha Panel S3 profile.")
     nvs = table.find_by_name("nvs")
     original = esptool.read_flash(esp, nvs.offset, nvs.size, no_progress=True)
     require(len(original) == nvs.size, "Incomplete NVS read.")

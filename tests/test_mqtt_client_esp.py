@@ -56,9 +56,14 @@ HARNESS = r'''
 #include <time.h>
 static event_callback_t callback;
 static int subscriptions, publications, deliveries, disconnected, invalid, destroyed;
+static const char *const expected_topics[] = {
+    "heisha_panel/pump/#", "pump/main/#", "pump/extra/#", "pump/LWT",
+    "sensors/+/temperature", "sensors/+/target_temperature"
+};
+enum { TOPIC_COUNT = sizeof(expected_topics) / sizeof(expected_topics[0]) };
 static uint64_t clock_ms;
 static bool early_puback;
-int aquarea_test_clock(clockid_t clock, struct timespec *time) {
+int heisha_test_clock(clockid_t clock, struct timespec *time) {
     (void)clock; time->tv_sec = clock_ms / 1000; time->tv_nsec = clock_ms % 1000 * 1000000; return 0;
 }
 static char received[128];
@@ -67,7 +72,7 @@ esp_mqtt_client_handle_t esp_mqtt_client_init(const esp_mqtt_client_config_t *co
     assert(config->network.disable_auto_reconnect && config->network.timeout_ms <= 4000);
     assert(config->session.protocol_ver == MQTT_PROTOCOL_V_3_1_1);
     if (config->credentials.client_id) {
-        assert(!strcmp(config->credentials.client_id, "aq-cv-fixed"));
+        assert(!strcmp(config->credentials.client_id, "hp-cv-fixed"));
         assert(config->session.last_will.retain && config->session.last_will.qos == 1);
         assert(!strcmp(config->session.last_will.msg, "offline fixture"));
     }
@@ -77,8 +82,14 @@ int esp_mqtt_client_register_event(void *client, int id, event_callback_t functi
 { (void)client; (void)id; (void)argument; callback = function; return 0; }
 int esp_mqtt_client_start(void *client) { (void)client; return 0; }
 int esp_mqtt_client_subscribe(void *client, const char *topic, int qos) {
-    if (strstr(topic, "target_temperature")) assert(!strcmp(topic, "sensors/+/target_temperature"));
-    (void)client; assert(qos == 0 && !strstr(topic, "commands")); ++subscriptions; return subscriptions;
+    (void)client;
+    static bool seen[TOPIC_COUNT];
+    assert(qos == 0);
+    int i = 0;
+    while (i < TOPIC_COUNT && strcmp(topic, expected_topics[i])) ++i;
+    assert(i < TOPIC_COUNT && !seen[i]);
+    seen[i] = true;
+    return ++subscriptions;
 }
 int esp_mqtt_client_publish(void *client, const char *topic, const char *payload, int length, int qos, int retain) {
     (void)client; (void)payload; assert(length > 0);
@@ -107,8 +118,8 @@ int main(void) {
     assert(panel_mqtt_client_start("broker.local", 1883, "pump", receive, disconnect));
     assert(!panel_mqtt_client_ready());
     esp_mqtt_event_t data = {0};
-    event(MQTT_EVENT_CONNECTED, &data); assert(subscriptions == 6);
-    for (int i = 0; i < 6; ++i) event(MQTT_EVENT_SUBSCRIBED, &data);
+    event(MQTT_EVENT_CONNECTED, &data); assert(subscriptions == TOPIC_COUNT);
+    for (int i = 0; i < TOPIC_COUNT; ++i) event(MQTT_EVENT_SUBSCRIBED, &data);
     assert(panel_mqtt_client_ready() && panel_mqtt_client_poll());
     assert(panel_mqtt_client_publish("pump/commands/SetQuietMode", "1", false));
     assert(panel_mqtt_client_publish("sensors/room/target_temperature", "20.5", true));
@@ -133,7 +144,7 @@ int main(void) {
     event(MQTT_EVENT_SUBSCRIBED, &data);
     assert(!panel_mqtt_client_poll() && !panel_mqtt_client_ready());
     panel_mqtt_client_stop(); assert(destroyed == 2);
-    assert(panel_mqtt_lease_start("broker.local", 1883, "aq-cv-fixed", "aquarea_panel/pump/cv_master",
+    assert(panel_mqtt_lease_start("broker.local", 1883, "hp-cv-fixed", "heisha_panel/pump/cv_master",
                                  "online fixture", "offline fixture"));
     assert(!panel_mqtt_lease_ready());
     event(MQTT_EVENT_CONNECTED, &data);
@@ -149,7 +160,7 @@ int main(void) {
     assert(!panel_mqtt_lease_cv("pump/commands/SetOperationMode", "3"));
     panel_mqtt_lease_stop(); assert(destroyed == 3);
     early_puback = true;
-    assert(panel_mqtt_lease_start("broker.local", 1883, "aq-cv-fixed", "aquarea_panel/pump/cv_master",
+    assert(panel_mqtt_lease_start("broker.local", 1883, "hp-cv-fixed", "heisha_panel/pump/cv_master",
                                  "online fixture", "offline fixture"));
     event(MQTT_EVENT_CONNECTED, &data); // ACK fires before publish returns its ID.
     assert(panel_mqtt_lease_poll() && panel_mqtt_lease_ready());
@@ -164,13 +175,13 @@ int main(void) {
     puts("ESP MQTT adapter: fragments, subscriptions, retention and disconnect checks passed.");
 }
 '''
-with tempfile.TemporaryDirectory(prefix='aquarea-esp-mqtt-test-') as temporary:
+with tempfile.TemporaryDirectory(prefix='heisha-esp-mqtt-test-') as temporary:
     directory = Path(temporary)
     (directory / 'mqtt_client.h').write_text(HEADER)
     (directory / 'test.c').write_text(HARNESS)
     binary = directory / 'probe'
     subprocess.run([*shlex.split(os.environ.get('HOST_CC', 'cc')), '-std=c11', '-D_POSIX_C_SOURCE=200809L',
-        '-Dclock_gettime=aquarea_test_clock', '-Wall', '-Wextra', '-Werror',
+        '-Dclock_gettime=heisha_test_clock', '-Wall', '-Wextra', '-Werror',
         '-fsanitize=address,undefined', '-I', str(directory), '-I', str(ROOT / 'main'),
         str(ROOT / 'main/panel_mqtt_client_esp.c'), str(directory / 'test.c'), '-o', str(binary)], check=True)
     subprocess.run([str(binary)], check=True, timeout=5)

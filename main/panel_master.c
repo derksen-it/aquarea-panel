@@ -69,9 +69,9 @@ bool panel_master_init(void)
     uint64_t hash = UINT64_C(14695981039346656037);
     for (const unsigned char *p = (const unsigned char *)prefix; *p; ++p)
         hash = (hash ^ *p) * UINT64_C(1099511628211);
-    snprintf(fixed_id, sizeof(fixed_id), "aq-cv-%016" PRIx64, hash);
-    snprintf(presence_topic, sizeof(presence_topic), "aquarea_panel/%s/presence", prefix);
-    snprintf(master_topic, sizeof(master_topic), "aquarea_panel/%s/cv_master", prefix);
+    snprintf(fixed_id, sizeof(fixed_id), "hp-cv-%016" PRIx64, hash);
+    snprintf(presence_topic, sizeof(presence_topic), "heisha_panel/%s/presence", prefix);
+    snprintf(master_topic, sizeof(master_topic), "heisha_panel/%s/cv_master", prefix);
     pthread_mutex_lock(&mutex);
     for (unsigned i = 0; i < sizeof(random); ++i) snprintf(state.self + i * 2, 3, "%02x", random[i]);
     snprintf(online, sizeof(online), "online %s", state.self);

@@ -8,7 +8,7 @@ import subprocess
 import tempfile
 
 root = Path(__file__).resolve().parents[1]
-with tempfile.TemporaryDirectory(prefix="aquarea-ota-test-") as temporary:
+with tempfile.TemporaryDirectory(prefix="heisha-ota-test-") as temporary:
     binary = Path(temporary) / "test_ota_upload"
     subprocess.run([
         *shlex.split(os.environ.get("HOST_CC", "cc")),

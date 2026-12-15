@@ -33,7 +33,7 @@ sdl_command = (["pkg-config", "--cflags", "--libs", "sdl2"] if shutil.which("pkg
                else ["sdl2-config", "--cflags", "--libs"])
 sdl_flags = shlex.split(subprocess.check_output(sdl_command, text=True))
 curl_flags = shlex.split(subprocess.check_output(["curl-config", "--libs"], text=True))
-with tempfile.TemporaryDirectory(prefix="aquarea-live-gui-") as temporary:
+with tempfile.TemporaryDirectory(prefix="heisha-live-gui-") as temporary:
     binary = Path(temporary) / "test_gui"
     subprocess.run([
         *shlex.split(os.environ.get("HOST_CC", "cc")),
@@ -43,7 +43,7 @@ with tempfile.TemporaryDirectory(prefix="aquarea-live-gui-") as temporary:
         str(root / "tests/test_heishamon_gui.c"), str(root / "main/panel_gui.c"),
         str(root / "main/panel_heishamon.c"), str(root / "main/panel_control.c"),
         str(root / "tests/panel_master_stub.c"),
-        str(desktop / "libaquarea_settings.a"), str(desktop / "libaquarea_cjson.a"),
+        str(desktop / "libheisha_settings.a"), str(desktop / "libheisha_cjson.a"),
         str(desktop / "_deps/lvgl-build/lib/liblvgl.a"), *sdl_flags, "-lm", "-o", str(binary),
         *curl_flags,
     ], check=True)
@@ -60,16 +60,16 @@ with tempfile.TemporaryDirectory(prefix="aquarea-live-gui-") as temporary:
                 ]
                 arguments = [str(binary), str(size)]
                 settings_screenshot = wifi_screenshot = ""
-                if os.environ.get("AQUAREA_TEST_SCREENSHOTS"):
-                    arguments.append(str(Path(os.environ["AQUAREA_TEST_SCREENSHOTS"]) / f"details-{size}.bmp"))
-                    wifi_screenshot = str(Path(os.environ["AQUAREA_TEST_SCREENSHOTS"]) / f"wifi-{size}.bmp")
-                    settings_screenshot = str(Path(os.environ["AQUAREA_TEST_SCREENSHOTS"]) / f"settings-{size}.bmp")
+                if os.environ.get("HEISHA_TEST_SCREENSHOTS"):
+                    arguments.append(str(Path(os.environ["HEISHA_TEST_SCREENSHOTS"]) / f"details-{size}.bmp"))
+                    wifi_screenshot = str(Path(os.environ["HEISHA_TEST_SCREENSHOTS"]) / f"wifi-{size}.bmp")
+                    settings_screenshot = str(Path(os.environ["HEISHA_TEST_SCREENSHOTS"]) / f"settings-{size}.bmp")
                 subprocess.run(arguments, check=True, timeout=45,
                                env=dict(os.environ, SDL_VIDEODRIVER="dummy", SDL_RENDER_DRIVER="software",
-                                        AQUAREA_TEST_HEISHAMON_HOST=f"127.0.0.1:{server.server_port}",
-                                        AQUAREA_WIFI_SCREENSHOT=wifi_screenshot,
-                                        AQUAREA_SETTINGS_SCREENSHOT=settings_screenshot,
-                                        AQUAREA_SETTINGS_FILE=str(Path(temporary) / f"settings-{size}.conf")))
+                                        HEISHA_TEST_HEISHAMON_HOST=f"127.0.0.1:{server.server_port}",
+                                        HEISHA_WIFI_SCREENSHOT=wifi_screenshot,
+                                        HEISHA_SETTINGS_SCREENSHOT=settings_screenshot,
+                                        HEISHA_SETTINGS_FILE=str(Path(temporary) / f"settings-{size}.conf")))
             assert requests.count("/getsettings") == 8, requests
             assert requests.count("/json") == 6, requests
             assert requests.count("/json?topic=TOP111") == 4, requests

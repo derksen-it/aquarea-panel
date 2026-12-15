@@ -11,7 +11,7 @@ import unittest
 
 class BuildScriptTest(unittest.TestCase):
     def setUp(self):
-        self.temporary = tempfile.TemporaryDirectory(prefix="aquarea-build-script-")
+        self.temporary = tempfile.TemporaryDirectory(prefix="heisha-build-script-")
         self.addCleanup(self.temporary.cleanup)
         self.root = Path(self.temporary.name)
         self.project = self.root / "project checkout"
@@ -19,7 +19,7 @@ class BuildScriptTest(unittest.TestCase):
         self.script = self.project / "build.sh"
         shutil.copy2(Path(__file__).resolve().parents[1] / "build.sh", self.script)
         self.log = self.root / "invocation.json"
-        self.environment = dict(os.environ, AQUAREA_TEST_LOG=str(self.log))
+        self.environment = dict(os.environ, HEISHA_TEST_LOG=str(self.log))
         self.environment.pop("IDF_PATH", None)
 
     def fake_idf(self, path):
@@ -33,7 +33,7 @@ class BuildScriptTest(unittest.TestCase):
             '#!/usr/bin/env python3\n'
             'import json, os, sys\n'
             'from pathlib import Path\n'
-            'Path(os.environ["AQUAREA_TEST_LOG"]).write_text(json.dumps(sys.argv[1:]))\n'
+            'Path(os.environ["HEISHA_TEST_LOG"]).write_text(json.dumps(sys.argv[1:]))\n'
         )
         command.chmod(0o755)
         return path
@@ -71,7 +71,7 @@ class BuildScriptTest(unittest.TestCase):
         command.write_text(
             '#!/usr/bin/env python3\n'
             'import json, os, sys\n'
-            'with open(os.environ["AQUAREA_TEST_LOG"], "a") as log:\n'
+            'with open(os.environ["HEISHA_TEST_LOG"], "a") as log:\n'
             '    log.write(json.dumps(sys.argv[1:]) + "\\n")\n'
         )
         command.chmod(0o755)
@@ -96,7 +96,7 @@ class BuildScriptTest(unittest.TestCase):
     def test_android_profile_routes_to_sdk_builder_without_idf(self):
         target = self.project / 'targets' / 'android'
         target.mkdir(parents=True)
-        (target / 'build.sh').write_text('printf "%s" "$PWD" > "$AQUAREA_TEST_LOG"\n')
+        (target / 'build.sh').write_text('printf "%s" "$PWD" > "$HEISHA_TEST_LOG"\n')
         broken_idf = self.fake_idf(self.root / "esp-idf")
         (broken_idf / "export.sh").write_text('exit 99\n')
         self.environment['IDF_PATH'] = str(broken_idf)

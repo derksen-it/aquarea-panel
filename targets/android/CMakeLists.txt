@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(aquarea_panel_android LANGUAGES C CXX)
+project(heisha_panel_android LANGUAGES C CXX)
 if(NOT ANDROID)
     message(FATAL_ERROR "Use ./build.sh android with the Android NDK toolchain")
 endif()
@@ -26,9 +26,9 @@ FetchContent_Declare(panel_cjson
     URL_HASH SHA256=880a86445ad5cf38f877bac31198268d8fac5d2ce996ebf55d3066a4109ddd8d
     SOURCE_SUBDIR unused-panel-subdirectory)
 FetchContent_MakeAvailable(panel_cjson)
-add_library(aquarea_cjson STATIC "${panel_cjson_SOURCE_DIR}/cJSON.c")
-target_include_directories(aquarea_cjson PUBLIC "${panel_cjson_SOURCE_DIR}")
-target_compile_definitions(aquarea_cjson PRIVATE CJSON_NESTING_LIMIT=16)
+add_library(heisha_cjson STATIC "${panel_cjson_SOURCE_DIR}/cJSON.c")
+target_include_directories(heisha_cjson PUBLIC "${panel_cjson_SOURCE_DIR}")
+target_compile_definitions(heisha_cjson PRIVATE CJSON_NESTING_LIMIT=16)
 
 # The shared HTTP adapter only reads plain HTTP from HeishaMon.
 foreach(option BUILD_SHARED_LIBS BUILD_CURL_EXE BUILD_TESTING BUILD_EXAMPLES BUILD_LIBCURL_DOCS
@@ -53,5 +53,5 @@ add_library(panel SHARED panel_android.c
 target_include_directories(panel PRIVATE "${desktop}" "${shared}")
 target_compile_definitions(panel PRIVATE PANEL_MQTT_EXTERNAL_ONLY)
 target_compile_options(panel PRIVATE -Wall -Wextra -Werror)
-target_link_libraries(panel PRIVATE lvgl::lvgl aquarea_mqtt_client
-    aquarea_cjson CURL::libcurl jnigraphics log m)
+target_link_libraries(panel PRIVATE lvgl::lvgl heisha_mqtt_client
+    heisha_cjson CURL::libcurl jnigraphics log m)

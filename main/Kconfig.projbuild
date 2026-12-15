@@ -1,6 +1,6 @@
-menu "Aquarea Panel"
+menu "Heisha Panel"
 
-config AQUAREA_OTA_ENABLED
+config HEISHA_OTA_ENABLED
     bool
     default y if IDF_TARGET_ESP32P4 || IDF_TARGET_ESP32S3
     default n
@@ -10,14 +10,14 @@ config AQUAREA_OTA_ENABLED
         enables rollback for existing P4 and S3 sdkconfig files. Both boards
         use two alternating application slots and a local HTTP upload page.
 
-config AQUAREA_HEISHAMON_PREFIX
+config HEISHA_HEISHAMON_PREFIX
     string "HeishaMon MQTT topic prefix"
     default "panasonic_heat_pump"
     help
         Must match HeishaMon. No leading/trailing slash or MQTT wildcards.
         Maximum 96 bytes. Only sensor topics beneath this prefix are processed.
 
-config AQUAREA_HEISHAMON_STALE_SECONDS
+config HEISHA_HEISHAMON_STALE_SECONDS
     int "HeishaMon value expiry (seconds)"
     range 1 86400
     default 360

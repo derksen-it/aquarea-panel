@@ -2010,7 +2010,7 @@ void panel_gui_start(void)
         return;
     }
 #endif
-    label(screen, "A Q U A R E A", 32, 62,
+    label(screen, "Heisha Panel", 32, 62,
           compact ? &lv_font_montserrat_20 : &lv_font_montserrat_26, WATER);
     lv_obj_t *details = box(screen, 540, 52, 68, 60, CARD, 18);
     lv_obj_add_flag(details, LV_OBJ_FLAG_CLICKABLE);

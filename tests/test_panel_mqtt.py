@@ -160,7 +160,7 @@ int main(int argc, char **argv) {
 }
 '''
 
-with tempfile.TemporaryDirectory(prefix="aquarea-mqtt-test-") as temporary:
+with tempfile.TemporaryDirectory(prefix="heisha-mqtt-test-") as temporary:
     directory = Path(temporary)
     for name, content in headers.items():
         path = directory / name

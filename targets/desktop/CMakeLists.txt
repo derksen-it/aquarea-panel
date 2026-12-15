@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(aquarea_panel_desktop LANGUAGES C CXX)
+project(heisha_panel_desktop LANGUAGES C CXX)
 set(CMAKE_C_STANDARD 99)
 set(CMAKE_C_STANDARD_REQUIRED ON)
 include(FetchContent)
@@ -38,18 +38,18 @@ FetchContent_Declare(panel_cjson
     URL_HASH SHA256=880a86445ad5cf38f877bac31198268d8fac5d2ce996ebf55d3066a4109ddd8d
     SOURCE_SUBDIR unused-panel-subdirectory)
 FetchContent_MakeAvailable(panel_cjson)
-add_library(aquarea_cjson STATIC "${panel_cjson_SOURCE_DIR}/cJSON.c")
-target_include_directories(aquarea_cjson PUBLIC "${panel_cjson_SOURCE_DIR}")
-target_compile_definitions(aquarea_cjson PRIVATE CJSON_NESTING_LIMIT=16)
-add_library(aquarea_settings STATIC ../../main/panel_settings.c panel_settings_desktop.c)
-target_include_directories(aquarea_settings PUBLIC ../../main)
-target_link_libraries(aquarea_settings PUBLIC aquarea_cjson CURL::libcurl Threads::Threads)
-target_compile_options(aquarea_settings PRIVATE -Wall -Wextra -Werror)
+add_library(heisha_cjson STATIC "${panel_cjson_SOURCE_DIR}/cJSON.c")
+target_include_directories(heisha_cjson PUBLIC "${panel_cjson_SOURCE_DIR}")
+target_compile_definitions(heisha_cjson PRIVATE CJSON_NESTING_LIMIT=16)
+add_library(heisha_settings STATIC ../../main/panel_settings.c panel_settings_desktop.c)
+target_include_directories(heisha_settings PUBLIC ../../main)
+target_link_libraries(heisha_settings PUBLIC heisha_cjson CURL::libcurl Threads::Threads)
+target_compile_options(heisha_settings PRIVATE -Wall -Wextra -Werror)
 
-add_executable(aquarea_panel_desktop main.c panel_mqtt_desktop.c
+add_executable(heisha_panel_desktop main.c panel_mqtt_desktop.c
     ../../main/panel_control.c ../../main/panel_gui.c ../../main/panel_mqtt_broker.c ../../main/panel_heishamon.c
     ../../main/panel_mqtt_service.c ../../main/panel_master.c)
-target_include_directories(aquarea_panel_desktop PRIVATE ../../main)
-target_link_libraries(aquarea_panel_desktop PRIVATE lvgl::lvgl aquarea_mosquitto aquarea_settings aquarea_mqtt_client)
-target_compile_definitions(aquarea_panel_desktop PRIVATE PANEL_MQTT_PORT=1884)
-target_compile_options(aquarea_panel_desktop PRIVATE -Wall -Wextra -Werror)
+target_include_directories(heisha_panel_desktop PRIVATE ../../main)
+target_link_libraries(heisha_panel_desktop PRIVATE lvgl::lvgl heisha_mosquitto heisha_settings heisha_mqtt_client)
+target_compile_definitions(heisha_panel_desktop PRIVATE PANEL_MQTT_PORT=1884)
+target_compile_options(heisha_panel_desktop PRIVATE -Wall -Wextra -Werror)

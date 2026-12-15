@@ -1,4 +1,10 @@
-# Aquarea Panel — development guidelines
+# Heisha Panel — development guidelines
+
+Use **Heisha Panel** for the product and Panasonic Aquarea for the heat pumps.
+Use `heisha_panel` (P4) and `heisha_panel_s3` (S3) as ESP-IDF project names.
+Panel coordination and preferences use `heisha_panel/<prefix>/`. Keep the
+HeishaMon prefix and external sensor topics independent of the product name.
+The Android application ID is `org.heisha.panel`.
 
 ## Default for all current and future settings
 
@@ -104,7 +110,7 @@
   Sync both. Keep measurements in RAM and clear them on transport loss.
   Restoring a target must never trigger Powerful.
 - Tank prevention uses the existing dhw_delay setting and retained ASCII 0 or 1
-  on aquarea_panel/<prefix>/prevent_tank_heating. Any panel may edit it.
+  on heisha_panel/<prefix>/prevent_tank_heating. Any panel may edit it.
   On reconnect prefer broker state unless an explicit edit is pending. Only
   the master supplies a missing value after a two-second wait. Persist changes
   on the settings worker and apply them using the existing tank control guards.
@@ -280,7 +286,7 @@
   resolution; IDF uses lwIP mDNS queries. Confirm firmware resolution on hardware.
 - Persist only the configured address, never fetched settings, logs or history.
   Desktop uses macOS Application Support or Linux XDG config. Tests must set
-  `AQUAREA_SETTINGS_FILE` to an isolated temporary file.
+  `HEISHA_SETTINGS_FILE` to an isolated temporary file.
   Reject embedded NUL, extra lines and oversized saved configuration instead of
   accepting a truncated hostname prefix. Validate integer/range constraints
   before JSON decimal formatting or float conversion can round invalid values.
@@ -307,9 +313,9 @@
 
 ## Final goal and user context
 
-The user wants to build a **Panasonic Aquarea Smart Control Panel**: custom
-firmware for a standalone touchscreen that monitors and controls the heat pump
-through HeishaMon. The starting point is the project description the user pasted
+**Heisha Panel** is a standalone touchscreen for monitoring and controlling
+Panasonic Aquarea heat pumps through HeishaMon. The starting point is the
+project description the user pasted
 from ChatGPT, supplemented by the later decisions below. Use these notes as
 context in future sessions; later user instructions take precedence.
 
@@ -337,7 +343,7 @@ context in future sessions; later user instructions take precedence.
   aggregation, and charts over 1/6/24 hours and 7/30 days is deferred. Do not add
   these back as requirements for the first version. Homey remains supplementary,
   not a dependency for control.
-- Custom firmware lives in the **standalone Git repository `aquarea-panel`**,
+- Custom firmware lives in the **standalone Git repository `heisha-panel`**,
   alongside the other repositories under `${HOME}/Projects/git/esp32/`.
   The project does not need to remain part of Waveshare or ESP-Brookesia.
 - The user first wanted a working sample as a starting point, without immediately
@@ -367,7 +373,7 @@ context in future sessions; later user instructions take precedence.
   directories. Do not mix these configurations or use `set-target` to switch chips
   within the same build directory.
 - `tools/upload.sh [p4|s3] <ip-address|url>` uses curl to upload only the selected build
-  (`build/p4/aquarea_panel.bin` or `build/s3/aquarea_panel_s3.bin`); omitted profile
+  (`build/p4/heisha_panel.bin` or `build/s3/heisha_panel_s3.bin`); omitted profile
   defaults to P4 for backward compatibility. **This script must not build firmware** or activate
   ESP-IDF. No automatic retries; check an uncertain outcome before trying again.
 
@@ -444,7 +450,7 @@ context in future sessions; later user instructions take precedence.
   C6 compatibility, real Wi-Fi/OTA, and rollback still need testing.
 - The MQTT broker/client, HeishaMon integration, thermostat dashboard, and final
   settings menu have not yet been implemented. The current display is the benchmark.
-- First local commit: `4a6c0ff` — `feat: initialize Aquarea Panel with local OTA updates`.
+- First local commit: `4a6c0ff` with local OTA updates.
   Nothing was pushed or flashed to a device in that session.
 
 ## Addition — S3 build profile, December 7, 2026
@@ -504,7 +510,7 @@ context in future sessions; later user instructions take precedence.
 
 - Build with `./build.sh android`. Keep native builds and APKs under
   ignored `build/android/`. Store the signing key and tablet configuration
-  in `$HOME/Projects/etc/aquarea-panel/`. Never commit signing material.
+  in `$HOME/Projects/etc/heisha-panel/`. Never commit signing material.
   Use the SDK and NDK directly. Android does not depend on SDL or ESP-IDF.
 - Share the panel UI, controls, MQTT service, lease, settings and
   desktop POSIX adapters. Keep Android eligible for CV master. Build with
@@ -631,7 +637,7 @@ context in future sessions; later user instructions take precedence.
 - Desktop MQTT integration tests also execute all three simulator modes, check
   retained readings/status and verify Last Will after killing the simulator.
 - If the user already has desktop listening on port 1884, use
-  `AQUAREA_TEST_MQTT_EXTERNAL=1` for the desktop test script. It runs only the
+  `HEISHA_TEST_MQTT_EXTERNAL=1` for the desktop test script. It runs only the
   simulator tests on unique prefixes and does not stop or restart that broker.
 
 - Simulator connection failures and rejected connections must not terminate the
@@ -661,7 +667,7 @@ context in future sessions; later user instructions take precedence.
   correction or room target as a flow target.
 - Prefix defaults to `panasonic_heat_pump`; per-reading expiry defaults to 360 s,
   longer than HeishaMon's default 300 s full-data republish interval. Firmware
-  uses Kconfig AQUAREA_HEISHAMON_PREFIX / AQUAREA_HEISHAMON_STALE_SECONDS;
+  uses Kconfig HEISHA_HEISHAMON_PREFIX / HEISHA_HEISHAMON_STALE_SECONDS;
   desktop has --prefix / --stale-seconds. Settings UI remains a placeholder.
 - Explicit incoming Offline invalidates readings; subsequent Online alone does
   not restore them. The broker port's public message callback skips generated
@@ -721,7 +727,7 @@ context in future sessions; later user instructions take precedence.
   storage is 1 MiB at 0xf00000 and ends at 16 MiB. Keep the existing NVS/PHY
   locations; add 8 KiB otadata at 0x10000. No factory slot is retained.
 - Both IDF targets include the shared HTTP upload page, upload flow and startup
-  confirmation supervisor. AQUAREA_OTA_ENABLED selects bootloader rollback on
+  confirmation supervisor. HEISHA_OTA_ENABLED selects bootloader rollback on
   both targets, including existing local sdkconfig files. OTA remains password
   free. Header validation checks the target-specific chip ID and project name;
   status reports the correct application filename and exact slot capacity.
@@ -735,7 +741,7 @@ context in future sessions; later user instructions take precedence.
   automatically retry an upload after an uncertain result.
 - The user explicitly requested the S3 validation build. It passed with IDF
   6.1.1: application 1,275,584 bytes; both generated application and bootloader
-  configs have rollback enabled, AQUAREA_OTA_ENABLED is active, and flash args
+  configs have rollback enabled, HEISHA_OTA_ENABLED is active, and flash args
   include otadata at 0x10000 and application at 0x20000. No board was flashed;
   real Wi-Fi upload/rollback still need physical validation.
 - Check layouts without compiling via tests/test_partitions.py (uses IDF's
@@ -890,7 +896,7 @@ Confirmed in two full-data publications:
   the Panasonic controller sensor is implied by an unavailable external reading.
 - Persist only the selected topic: NVS `room_sensor` on firmware and an atomic
   private `settings.conf.room` companion on desktop (also follows the isolated
-  `AQUAREA_SETTINGS_FILE` override). Never persist temperatures or discovery data.
+  `HEISHA_SETTINGS_FILE` override). Never persist temperatures or discovery data.
 - Host model, settings, NVS adapter, callback and both-size GUI tests cover this
   feature. Firmware compilation and physical validation were not requested.
 
@@ -1083,7 +1089,7 @@ Confirmed in two full-data publications:
 
 - Water control uses the hidden setting `cv_margin` (default 0.2 °C). Store
   positive integer tenths locally and sync decimal °C from 0.1 to 30.0 on
-  `aquarea_panel/<prefix>/cv_margin`. Request space heating On at or
+  `heisha_panel/<prefix>/cv_margin`. Request space heating On at or
   below target minus the margin and Off at or above target plus the margin. Keep the
   present state in between. Compare the unrounded measurement to thresholds
   calculated in tenths. Keep the internal thermostat, Powerful and curve timer
@@ -1229,9 +1235,9 @@ Confirmed in two full-data publications:
   sessions. The panel remains unaware of proxy configuration.
 - panel_master.c generates a random 128-bit boot ID in RAM. A new boot or explicit
   broker/mode change claims CV ownership; an ordinary reconnect does not preempt
-  a healthy peer. Retained aquarea_panel/<prefix>/cv_master payloads are strictly
+  a healthy peer. Retained heisha_panel/<prefix>/cv_master payloads are strictly
   bounded online/offline records containing that ID, with a 2 s heartbeat.
-- A separate clean-session MQTT client uses the fixed aq-cv-<prefix-hash> client
+- A separate clean-session MQTT client uses the fixed hp-cv-<prefix-hash> client
   ID. Broker session takeover closes the preceding owner's socket. Only that
   connection sends SetOperationMode for CV, QoS 0 and retain=false. The ordinary
   telemetry client continues handling all other UI commands and room targets.
@@ -1307,7 +1313,7 @@ Confirmed in two full-data publications:
 - DHW is enabled only with power On and mode 3/4/5/6/8. Externally disabling DHW
   prevents all autonomous tank writes and must never cause DHW to be enabled.
   Keep UI edits available. Validate mode and power again before owned dispatch.
-- Goals use retained `aquarea_panel/<prefix>/tank_target`; native and ESP already
+- Goals use retained `heisha_panel/<prefix>/tank_target`; native and ESP already
   subscribe to that namespace. Incoming goals do not echo; the settings worker
   persists them even with HTTP disabled. Only valid integer goals are accepted.
 - Both CV and Tank open fixed control screens with power switches inside
@@ -1369,7 +1375,7 @@ Confirmed in two full-data publications:
 - Both home navigation icons turn orange for the master and white for followers.
   Keep role and owner-ID labels off the control and MQTT screens.
 - Show the online count inside the settings button only above one. Every panel
-  publishes its boot ID on aquarea_panel/<prefix>/presence every two seconds
+  publishes its boot ID on heisha_panel/<prefix>/presence every two seconds
   without retain. Count this panel and up to 15 unique peers heard within seven
   seconds. Clear peers when the transport stops. Presence never grants control
   and must survive a change of master on the same connection.

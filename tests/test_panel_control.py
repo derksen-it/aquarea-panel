@@ -88,7 +88,7 @@ def free_port():
 class ControlTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.directory = tempfile.TemporaryDirectory(prefix="aquarea-control-")
+        cls.directory = tempfile.TemporaryDirectory(prefix="heisha-control-")
         cls.port = free_port()
         source = Path(cls.directory.name) / "probe.c"
         source.write_text(HARNESS)
@@ -101,7 +101,7 @@ class ControlTest(unittest.TestCase):
             "-I", str(component / "mosquitto/include"),
             "-I", str(ROOT / "targets/desktop/mosquitto/compat"), str(source),
             *(str(ROOT / "main" / name) for name in ("panel_control.c", "panel_heishamon.c", "panel_mqtt_broker.c")),
-            str(DESKTOP / "mosquitto/libaquarea_mosquitto.a"), "-lm",
+            str(DESKTOP / "mosquitto/libheisha_mosquitto.a"), "-lm",
             str(ROOT / "tests/panel_master_stub.c"), "-DPANEL_MASTER_STUB_PUBLISH",
             "-Wl,-dead_strip" if sys.platform == "darwin" else "-Wl,--gc-sections",
             "-o", str(cls.binary),

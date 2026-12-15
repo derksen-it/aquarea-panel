@@ -1,4 +1,4 @@
-# Hardware defaults for the Aquarea Panel P4 profile.
+# Hardware defaults for the Heisha Panel P4 profile.
 # ESP32-P4-WIFI6-Touch-LCD-4B memory and flash geometry.
 # Default: ESP32-P4 rev 3.x / post-v3.
 # ESP-IDF exposes a post-v3 minimum, not a 3.x-only selector.

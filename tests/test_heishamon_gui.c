@@ -210,7 +210,7 @@ int main(int argc, char **argv)
     click_text(setup, "Next");
     assert(!find_text(screen, "Step 2 of 3"));
     assert(find_text(setup, "-56 dBm"));
-    const char *wifi_path = getenv("AQUAREA_WIFI_SCREENSHOT");
+    const char *wifi_path = getenv("HEISHA_WIFI_SCREENSHOT");
     if (wifi_path && *wifi_path) screenshot(display, wifi_path);
     tap_button(pointer, lv_obj_get_parent(find_text(setup, "Example Wi-Fi")));
     lv_obj_t *wifi_keyboard = find_type(setup, &lv_keyboard_class);
@@ -249,7 +249,7 @@ int main(int argc, char **argv)
     lv_textarea_set_text(host, "invalid/path");
     click_text(screen, "Connect");
     assert(find_text(screen, "Enter an IP address or hostname, optionally with :port"));
-    const char *installer_host = getenv("AQUAREA_TEST_HEISHAMON_HOST");
+    const char *installer_host = getenv("HEISHA_TEST_HEISHAMON_HOST");
     assert(installer_host);
     lv_textarea_set_text(host, installer_host);
     panel_heishamon_http_result(true, panel_now_ms());
@@ -340,6 +340,7 @@ int main(int argc, char **argv)
         lv_obj_send_event(mode, LV_EVENT_VALUE_CHANGED, NULL);
     }
     tap_button(pointer, lv_obj_get_parent(find_text(broker, "Finish setup")));
+    assert(find_text(screen, "Heisha Panel"));
     assert(find_text(screen, "TANK") && !find_text(screen, "Step 3 of 3"));
     panel_settings_init();
     panel_settings_snapshot(&saved);
@@ -640,7 +641,7 @@ int main(int argc, char **argv)
     panel_room_snapshot_t room;
     panel_room_snapshot(panel_now_ms(), &room);
     assert(!strcmp(room.selected, "sensors/living_room/temperature") && room.temperature.known);
-    const char *settings_screenshot = getenv("AQUAREA_SETTINGS_SCREENSHOT");
+    const char *settings_screenshot = getenv("HEISHA_SETTINGS_SCREENSHOT");
     if (settings_screenshot && *settings_screenshot) {
         screenshot(display, settings_screenshot);
         lv_dropdown_open(dropdown);

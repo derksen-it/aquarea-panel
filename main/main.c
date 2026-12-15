@@ -12,7 +12,7 @@
 #include "panel_switchbot.h"
 #include "panel_mqtt.h"
 #include "panel_settings.h"
-#if CONFIG_AQUAREA_OTA_ENABLED
+#if CONFIG_HEISHA_OTA_ENABLED
 #include "panel_ota.h"
 
 static void gui_heartbeat(lv_timer_t *timer)
@@ -24,8 +24,8 @@ static void gui_heartbeat(lv_timer_t *timer)
 
 void app_main(void)
 {
-    if (!panel_heishamon_configure(CONFIG_AQUAREA_HEISHAMON_PREFIX,
-                                   (uint64_t)CONFIG_AQUAREA_HEISHAMON_STALE_SECONDS * 1000)) {
+    if (!panel_heishamon_configure(CONFIG_HEISHA_HEISHAMON_PREFIX,
+                                   (uint64_t)CONFIG_HEISHA_HEISHAMON_STALE_SECONDS * 1000)) {
         ESP_LOGE("main", "Invalid HeishaMon settings; using default prefix and expiry");
     }
     panel_settings_init();
@@ -38,7 +38,7 @@ void app_main(void)
     ESP_ERROR_CHECK(panel_wifi_start());
     panel_gui_start();
 
-#if CONFIG_AQUAREA_OTA_ENABLED
+#if CONFIG_HEISHA_OTA_ENABLED
     ESP_ERROR_CHECK(lv_timer_create(gui_heartbeat, 1000, NULL) != NULL ? ESP_OK : ESP_ERR_NO_MEM);
 #endif
     bsp_display_unlock();
@@ -49,7 +49,7 @@ void app_main(void)
     if (mqtt_result != ESP_OK) {
         ESP_LOGE("main", "MQTT broker task could not start: %s", esp_err_to_name(mqtt_result));
     }
-#if CONFIG_AQUAREA_OTA_ENABLED
+#if CONFIG_HEISHA_OTA_ENABLED
     ESP_ERROR_CHECK(panel_ota_start());
 #endif
 }

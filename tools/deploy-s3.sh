@@ -2,7 +2,7 @@
 set -euo pipefail
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
 
-config="$HOME/Projects/etc/aquarea-panel/s3"
+config="$HOME/Projects/etc/heisha-panel/s3"
 ip=$(<"$config")
 if ! jq -en --arg ip "$ip" '
     $ip | split(".") | length == 4 and all(test("^(0|[1-9][0-9]{0,2})$") and tonumber <= 255)
@@ -14,7 +14,7 @@ if [[ "${GITHUB_ACTIONS:-}" == true ]]; then echo "::add-mask::$ip"; fi
 
 ready_slot() {
     curl -fsS --max-time 5 "http://$ip/api/status" |
-        jq -er 'select(.firmware == "aquarea_panel_s3.bin" and .ready == true) | .slot'
+        jq -er 'select(.firmware == "heisha_panel_s3.bin" and .ready == true) | .slot'
 }
 
 case "$(ready_slot)" in

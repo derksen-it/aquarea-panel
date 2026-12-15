@@ -190,7 +190,7 @@ class WireProxy:
 class ServiceTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.temporary = tempfile.TemporaryDirectory(prefix='aquarea-service-build-')
+        cls.temporary = tempfile.TemporaryDirectory(prefix='heisha-service-build-')
         directory = Path(cls.temporary.name)
         cls.local_port = free_port()
         component = DESKTOP / '_deps/desktop_mosquitto-src'
@@ -198,7 +198,7 @@ class ServiceTests(unittest.TestCase):
                     '-I', str(ROOT / 'main'), '-I', str(component / 'port/include'),
                     '-I', str(component / 'mosquitto/include'), '-I', str(ROOT / 'targets/desktop/mosquitto/compat')]
         discard = '-Wl,-dead_strip' if sys.platform == 'darwin' else '-Wl,--gc-sections'
-        broker_library = str(DESKTOP / 'mosquitto/libaquarea_mosquitto.a')
+        broker_library = str(DESKTOP / 'mosquitto/libheisha_mosquitto.a')
         (directory / 'broker.c').write_text(BROKER)
         cls.broker = directory / 'broker'
         subprocess.run([*compiler, str(directory / 'broker.c'), broker_library, discard, '-o', str(cls.broker)], check=True)
@@ -208,16 +208,16 @@ class ServiceTests(unittest.TestCase):
         sources = [str(directory / 'service.c'),
                    *(str(ROOT / 'main' / name) for name in ['panel_mqtt_service.c', 'panel_mqtt_broker.c',
                                                             'panel_heishamon.c', 'panel_control.c', 'panel_master.c'])]
-        libraries = [str(DESKTOP / 'libaquarea_cjson.a'), '-L' + str(DESKTOP / 'client'),
-                     '-laquarea_mqtt_client', '-Wl,-rpath,' + str(DESKTOP / 'client'), *curl, '-lm', discard]
+        libraries = [str(DESKTOP / 'libheisha_cjson.a'), '-L' + str(DESKTOP / 'client'),
+                     '-lheisha_mqtt_client', '-Wl,-rpath,' + str(DESKTOP / 'client'), *curl, '-lm', discard]
         compiler.append(f'-DPANEL_MQTT_PORT={cls.local_port}')
-        subprocess.run([*compiler, *sources, broker_library, str(DESKTOP / 'libaquarea_settings.a'),
+        subprocess.run([*compiler, *sources, broker_library, str(DESKTOP / 'libheisha_settings.a'),
                         *libraries, '-o', str(cls.binary)], check=True)
         # Rebuild settings with the Android policy and deliberately omit the broker library.
         cls.external_binary = directory / 'external-only'
         subprocess.run([*compiler, '-DPANEL_MQTT_EXTERNAL_ONLY', *sources,
                         '-I', str(DESKTOP / '_deps/panel_cjson-src'), str(ROOT / 'main/panel_settings.c'),
-                        str(DESKTOP / 'libaquarea_settings.a'), *libraries, '-o', str(cls.external_binary)],
+                        str(DESKTOP / 'libheisha_settings.a'), *libraries, '-o', str(cls.external_binary)],
                        check=True)
 
     @classmethod
@@ -225,7 +225,7 @@ class ServiceTests(unittest.TestCase):
         cls.temporary.cleanup()
 
     def setUp(self):
-        self.directory = tempfile.TemporaryDirectory(prefix='aquarea-service-data-')
+        self.directory = tempfile.TemporaryDirectory(prefix='heisha-service-data-')
         self.addCleanup(self.directory.cleanup)
         self.path = Path(self.directory.name) / 'settings.conf'
         self.clients = []
@@ -270,7 +270,7 @@ class ServiceTests(unittest.TestCase):
         with log_path.open('w') as log:
             process = subprocess.Popen([str(binary or self.binary)], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                 stderr=log, text=True, bufsize=1,
-                env=dict(os.environ, AQUAREA_SETTINGS_FILE=str(self.path)))
+                env=dict(os.environ, HEISHA_SETTINGS_FILE=str(self.path)))
         self.service_logs[process.pid] = log_path
         self.services.append(process)
         return process
@@ -320,7 +320,7 @@ class ServiceTests(unittest.TestCase):
     def test_meter_topics_from_follower(self):
         port = self.start_broker()
         first = self.path
-        config = f"aquarea-settings-v1\nmqtt=external 127.0.0.1:{port}\n"
+        config = f"heisha-settings-v1\nmqtt=external 127.0.0.1:{port}\n"
         first.with_suffix(".conf.mqtt").write_text(config)
         receiver = self.start_service()
         self.until(lambda: self.command(receiver)["master"])
@@ -362,16 +362,16 @@ class ServiceTests(unittest.TestCase):
     def test_retained_host_precedes_saved_address(self):
         port = self.start_broker()
         observer, _ = self.connect(port)
-        observer.publish("aquarea_panel/service_test/heishamon", "None", qos=1, retain=True).wait_for_publish(3)
-        self.path.write_text("aquarea-settings-v1\nheishamon=127.0.0.1:1\n")
-        self.path.with_suffix(".conf.mqtt").write_text(f"aquarea-settings-v1\nmqtt=external 127.0.0.1:{port}\n")
+        observer.publish("heisha_panel/service_test/heishamon", "None", qos=1, retain=True).wait_for_publish(3)
+        self.path.write_text("heisha-settings-v1\nheishamon=127.0.0.1:1\n")
+        self.path.with_suffix(".conf.mqtt").write_text(f"heisha-settings-v1\nmqtt=external 127.0.0.1:{port}\n")
         service = self.start_service()
         self.until(lambda: self.command(service)["master"] and "heishamon=\n" in self.path.read_text())
         self.assertNotIn("GET http://127.0.0.1:1/", self.service_logs[service.pid].read_text())
 
     def test_preference_fallback_and_follower_edits(self):
         port = self.start_broker()
-        root = "aquarea_panel/service_test/"
+        root = "heisha_panel/service_test/"
         observer, commands = self.connect(port)
         sensor = "sensors/office/temperature"
         target = "sensors/office/target_temperature"
@@ -380,12 +380,12 @@ class ServiceTests(unittest.TestCase):
                            ("cv_margin", "invalid"), ("prevent_tank_heating", "1"), ("mqtt", "internal")):
             observer.publish(root + key, value, qos=1, retain=True).wait_for_publish(3)
         observer.publish(target, "invalid", qos=1, retain=True).wait_for_publish(3)
-        config = f"aquarea-settings-v1\nmqtt=external 127.0.0.1:{port}\n"
+        config = f"heisha-settings-v1\nmqtt=external 127.0.0.1:{port}\n"
         self.path.with_suffix(".conf.mqtt").write_text(config)
         for suffix, value in (("room", "room_sensor=sensors/other/temperature"), ("target", "room_target=200"),
                               ("listen", f"target_topic={target} 217"), ("tank", "tank_target=58"),
                               ("margin", "cv_margin=3"), ("boost", "powerful_delta=15")):
-            self.path.with_suffix(".conf." + suffix).write_text(f"aquarea-settings-v1\n{value}\n")
+            self.path.with_suffix(".conf." + suffix).write_text(f"heisha-settings-v1\n{value}\n")
         first = self.start_service()
         self.until(lambda: self.command(first)["master"] and self.command(first)["prevent"])
         expected = {"room_sensor": sensor, "target_topic": target, "heishamon": "None", "room_target": "19.5",
@@ -408,9 +408,9 @@ class ServiceTests(unittest.TestCase):
         mqtt_path = self.path.with_suffix(".conf.mqtt")
         mqtt_path.write_text(config)
         start_path = self.path.with_suffix(".conf.pstart")
-        start_path.write_text("aquarea-settings-v1\npwr_start_on=0\n")
+        start_path.write_text("heisha-settings-v1\npwr_start_on=0\n")
         margin_path = self.path.with_suffix(".conf.margin")
-        margin_path.write_text("aquarea-settings-v1\ncv_margin=4\n")
+        margin_path.write_text("heisha-settings-v1\ncv_margin=4\n")
         second = self.start_service()
         self.until(lambda: self.command(second)["master"] and not self.command(first)["master"])
         self.until(lambda: self.command(second)["target"] == 21.7)
@@ -447,12 +447,12 @@ class ServiceTests(unittest.TestCase):
 
     def test_powerful_stop_delayed_echo_retains_last_edit(self):
         port = self.start_broker()
-        topic = "aquarea_panel/service_test/powerful_stop_on"
+        topic = "heisha_panel/service_test/powerful_stop_on"
         _, updates = self.connect(port, topic)
         proxy = WireProxy(port)
         self.addCleanup(proxy.close)
         self.path.with_suffix(".conf.mqtt").write_text(
-            f"aquarea-settings-v1\nmqtt=external 127.0.0.1:{proxy.port}\n")
+            f"heisha-settings-v1\nmqtt=external 127.0.0.1:{proxy.port}\n")
         panel = self.start_service()
         self.assertEqual(updates.get(timeout=6).payload, b"1")
         # Delay telemetry replies until the second edit is saved on the panel.
@@ -472,16 +472,16 @@ class ServiceTests(unittest.TestCase):
         self.assertIn("pwr_stop_on=1", self.path.with_suffix(".conf.pstop").read_text())
 
     def test_shared_prevention_survives_empty_broker_and_stale_peer(self):
-        topic = "aquarea_panel/service_test/prevent_tank_heating"
+        topic = "heisha_panel/service_test/prevent_tank_heating"
         first_path = self.path.with_suffix(".conf.dhw")
-        first_path.write_text("aquarea-settings-v1\ndhw_delay=1\n")
+        first_path.write_text("heisha-settings-v1\ndhw_delay=1\n")
         host = self.start_service()
         self.until(lambda: self.command(host)["master"])
         observer, changes = self.connect(self.local_port, topic)
         self.assertEqual(changes.get(timeout=5).payload, b"1")
         self.path = self.path.with_name("second.conf")
         self.path.with_suffix(".conf.mqtt").write_text(
-            f"aquarea-settings-v1\nmqtt=external 127.0.0.1:{self.local_port}\n")
+            f"heisha-settings-v1\nmqtt=external 127.0.0.1:{self.local_port}\n")
         peer = self.start_service()
         self.until(lambda: self.command(peer)["master"] and self.command(peer)["prevent"])
         second_path = self.path.with_suffix(".conf.dhw")
@@ -510,14 +510,14 @@ class ServiceTests(unittest.TestCase):
                             ("Heatpump_State", "1"), ("Defrosting_State", "0"),
                             ("ThreeWay_Valve_State", "0"), ("Compressor_Freq", "0")):
             self.feedback(observer, "main/" + name, value)
-        self.path.with_suffix(".conf.mqtt").write_text(f"aquarea-settings-v1\nmqtt=external 127.0.0.1:{external}\n")
-        self.path.with_suffix(".conf.tank").write_text("aquarea-settings-v1\ntank_target=55\n")
-        self.path.with_suffix(".conf.dhw").write_text("aquarea-settings-v1\ndhw_delay=1\n")
+        self.path.with_suffix(".conf.mqtt").write_text(f"heisha-settings-v1\nmqtt=external 127.0.0.1:{external}\n")
+        self.path.with_suffix(".conf.tank").write_text("heisha-settings-v1\ntank_target=55\n")
+        self.path.with_suffix(".conf.dhw").write_text("heisha-settings-v1\ndhw_delay=1\n")
         first = self.start_service()
         self.until(lambda: self.command(first)["master"] and self.command(first)["live"])
         second = self.start_service()
         self.until(lambda: self.command(second)["master"] and not self.command(first)["master"])
-        topic = "aquarea_panel/service_test/tank_target"
+        topic = "heisha_panel/service_test/tank_target"
         _, goals = self.connect(external, topic)
         self.assertTrue(self.command(first, "tank_goal 56")["ok"])
         self.assertEqual(goals.get(timeout=3).payload, b"56")
@@ -554,7 +554,7 @@ class ServiceTests(unittest.TestCase):
     def test_tank_only_power_switches_preserve_cv_off(self):
         external = self.start_broker()
         observer, commands = self.connect(external)
-        self.path.with_suffix(".conf.mqtt").write_text(f"aquarea-settings-v1\nmqtt=external 127.0.0.1:{external}\n")
+        self.path.with_suffix(".conf.mqtt").write_text(f"heisha-settings-v1\nmqtt=external 127.0.0.1:{external}\n")
         for name, value in (("Operating_Mode_State", "3"), ("Heatpump_State", "1")):
             self.feedback(observer, "main/" + name, value)
         service = self.start_service()
@@ -613,7 +613,7 @@ class ServiceTests(unittest.TestCase):
         for index, config in enumerate((None, 'internal ', f'internal 127.0.0.1:{external}', 'invalid')):
             self.path = Path(self.directory.name) / f'tablet-{index}.conf'
             if config is not None:
-                self.path.with_suffix('.conf.mqtt').write_text(f'aquarea-settings-v1\nmqtt={config}\n')
+                self.path.with_suffix('.conf.mqtt').write_text(f'heisha-settings-v1\nmqtt={config}\n')
             panel = self.start_service(self.external_binary)
             state = self.command(panel, 'internal')
             self.assertFalse(state['ok'])
@@ -628,7 +628,7 @@ class ServiceTests(unittest.TestCase):
         self.assertTrue(self.command(panel)['external'])
         self.assertFalse(listening(self.local_port))
         self.path = Path(self.directory.name) / 'saved.conf'
-        self.path.with_suffix('.conf.mqtt').write_text(f'aquarea-settings-v1\nmqtt=external 127.0.0.1:{external}\n')
+        self.path.with_suffix('.conf.mqtt').write_text(f'heisha-settings-v1\nmqtt=external 127.0.0.1:{external}\n')
         saved = self.start_service(self.external_binary)
         self.until(lambda: self.command(saved)['available'])
         self.assertFalse(listening(self.local_port))
@@ -641,7 +641,7 @@ class ServiceTests(unittest.TestCase):
         self.assertTrue(self.command(panel, 'external ')['ok'])
         self.until(lambda: not self.command(panel)['available'])
         self.assertFalse(self.command(panel)['master'])
-        self.assertEqual(self.path.with_suffix('.conf.mqtt').read_text(), 'aquarea-settings-v1\nmqtt=\n')
+        self.assertEqual(self.path.with_suffix('.conf.mqtt').read_text(), 'heisha-settings-v1\nmqtt=\n')
         reopened = self.start_service(self.external_binary)
         time.sleep(.4)
         self.assertTrue(self.command(reopened)['external'])
@@ -653,9 +653,9 @@ class ServiceTests(unittest.TestCase):
     def test_offline_target_survives_failed_reconnect_and_retained_replay(self):
         port = free_port()
         target = 'sensors/office/target_temperature'
-        root = 'aquarea_panel/service_test/'
-        self.path.with_suffix('.conf.mqtt').write_text(f'aquarea-settings-v1\nmqtt=external 127.0.0.1:{port}\n')
-        self.path.with_suffix('.conf.listen').write_text(f'aquarea-settings-v1\ntarget_topic={target} 200\n')
+        root = 'heisha_panel/service_test/'
+        self.path.with_suffix('.conf.mqtt').write_text(f'heisha-settings-v1\nmqtt=external 127.0.0.1:{port}\n')
+        self.path.with_suffix('.conf.listen').write_text(f'heisha-settings-v1\ntarget_topic={target} 200\n')
         panel = self.start_service(self.external_binary)
         log = self.service_logs[panel.pid]
         self.until(lambda: 'Connecting to external MQTT' in log.read_text())
@@ -678,7 +678,7 @@ class ServiceTests(unittest.TestCase):
 
     def test_saved_external_mode_and_reconnect_never_start_internal_listener(self):
         external = free_port()
-        self.path.with_suffix('.conf.mqtt').write_text(f'aquarea-settings-v1\nmqtt=external 127.0.0.1:{external}\n')
+        self.path.with_suffix('.conf.mqtt').write_text(f'heisha-settings-v1\nmqtt=external 127.0.0.1:{external}\n')
         service = self.start_service()
         time.sleep(.3)
         self.assertFalse(listening(self.local_port))
@@ -700,12 +700,12 @@ class ServiceTests(unittest.TestCase):
 
     def test_offline_tank_edit_wins_over_retained_goal_on_connection(self):
         external = self.start_broker()
-        topic = "aquarea_panel/service_test/tank_target"
+        topic = "heisha_panel/service_test/tank_target"
         observer, goals = self.connect(external, topic)
         observer.publish(topic, "50", qos=1, retain=True).wait_for_publish(3)
         self.assertEqual(goals.get(timeout=3).payload, b"50")
         self.feedback(observer, "main/Main_Outlet_Temp", "32")
-        self.path.with_suffix(".conf.mqtt").write_text(f"aquarea-settings-v1\nmqtt=external 127.0.0.1:{free_port()}\n")
+        self.path.with_suffix(".conf.mqtt").write_text(f"heisha-settings-v1\nmqtt=external 127.0.0.1:{free_port()}\n")
         service = self.start_service()
         self.assertTrue(self.command(service, "tank_goal 61")["ok"])
         self.assertTrue(self.command(service, f"external 127.0.0.1:{external}")["ok"])
@@ -723,9 +723,9 @@ class ServiceTests(unittest.TestCase):
         for topic, value in [(sensor, '19.6'), (target, '21.5')]:
             observer.publish(topic, value, qos=1, retain=True).wait_for_publish(3)
             self.assertEqual(messages.get(timeout=3).payload, value.encode())
-        self.path.with_suffix('.conf.mqtt').write_text(f'aquarea-settings-v1\nmqtt=external 127.0.0.1:{external}\n')
-        self.path.with_suffix('.conf.room').write_text(f'aquarea-settings-v1\nroom_sensor={sensor}\n')
-        self.path.with_suffix('.conf.listen').write_text(f'aquarea-settings-v1\ntarget_topic={target}\n')
+        self.path.with_suffix('.conf.mqtt').write_text(f'heisha-settings-v1\nmqtt=external 127.0.0.1:{external}\n')
+        self.path.with_suffix('.conf.room').write_text(f'heisha-settings-v1\nroom_sensor={sensor}\n')
+        self.path.with_suffix('.conf.listen').write_text(f'heisha-settings-v1\ntarget_topic={target}\n')
         service = self.start_service()
         self.until(lambda: self.command(service)['room_known'] and self.command(service)['target_known'])
         state = self.command(service)
@@ -733,8 +733,8 @@ class ServiceTests(unittest.TestCase):
         self.assertFalse(listening(self.local_port))
         time.sleep(.2)
         while not messages.empty():
-            self.assertIn(messages.get_nowait().topic, ('aquarea_panel/service_test/cv_master',
-                                                        'aquarea_panel/service_test/presence'),
+            self.assertIn(messages.get_nowait().topic, ('heisha_panel/service_test/cv_master',
+                                                        'heisha_panel/service_test/presence'),
                              'Receiving retained state must not echo or publish commands')
 
     def test_large_retained_startup_burst_does_not_trigger_reconnects(self):
@@ -745,7 +745,7 @@ class ServiceTests(unittest.TestCase):
         for i in range(300):
             publisher.publish(f'service_test/main/Unused_{i}', str(i), retain=True)
         self.feedback(publisher, 'main/Main_Outlet_Temp', '33.5')
-        self.path.with_suffix('.conf.mqtt').write_text(f'aquarea-settings-v1\nmqtt=external 127.0.0.1:{external}\n')
+        self.path.with_suffix('.conf.mqtt').write_text(f'heisha-settings-v1\nmqtt=external 127.0.0.1:{external}\n')
         service = self.start_service()
         started = time.monotonic()
         self.until(lambda: self.command(service)['available'], timeout=7)
@@ -765,7 +765,7 @@ class ServiceTests(unittest.TestCase):
         self.feedback(observer, 'main/Operating_Mode_State', '4')
         self.feedback(observer, 'main/Heatpump_State', '1')
         self.feedback(observer, 'main/Quiet_Mode_Level', '0')
-        self.path.with_suffix('.conf.mqtt').write_text(f'aquarea-settings-v1\nmqtt=external 127.0.0.1:{external}\n')
+        self.path.with_suffix('.conf.mqtt').write_text(f'heisha-settings-v1\nmqtt=external 127.0.0.1:{external}\n')
         first = self.start_service()
         self.until(lambda: self.command(first)['master'])
         first_id = self.command(first)['id']
@@ -800,14 +800,14 @@ class ServiceTests(unittest.TestCase):
     def test_hidden_margin_default_and_live_water_control(self):
         port = self.start_broker()
         observer, commands = self.connect(port)
-        topic = "aquarea_panel/service_test/cv_margin"
+        topic = "heisha_panel/service_test/cv_margin"
         sensor = "sensors/office/temperature"
         for key, value in (("Z1_Sensor_Settings", "0"), ("Operating_Mode_State", "4"),
                            ("Heatpump_State", "1"), ("Defrosting_State", "0"), ("Error", "No error")):
             self.feedback(observer, "main/" + key, value)
         for suffix, value in (("mqtt", f"mqtt=external 127.0.0.1:{port}"),
                               ("room", f"room_sensor={sensor}"), ("target", "room_target=200")):
-            self.path.with_suffix(".conf." + suffix).write_text(f"aquarea-settings-v1\n{value}\n")
+            self.path.with_suffix(".conf." + suffix).write_text(f"heisha-settings-v1\n{value}\n")
         _, changes = self.connect(port, topic)
         service = self.start_service()
         self.until(lambda: self.command(service)["master"])
@@ -830,9 +830,9 @@ class ServiceTests(unittest.TestCase):
             self.feedback(observer, 'main/' + topic, value)
         sensor = 'sensors/service_room/temperature'
         observer.publish(sensor, '21', qos=1, retain=True).wait_for_publish(3)
-        self.path.with_suffix('.conf.mqtt').write_text(f'aquarea-settings-v1\nmqtt=external 127.0.0.1:{external}\n')
-        self.path.with_suffix('.conf.room').write_text(f'aquarea-settings-v1\nroom_sensor={sensor}\n')
-        self.path.with_suffix('.conf.target').write_text('aquarea-settings-v1\nroom_target=200\n')
+        self.path.with_suffix('.conf.mqtt').write_text(f'heisha-settings-v1\nmqtt=external 127.0.0.1:{external}\n')
+        self.path.with_suffix('.conf.room').write_text(f'heisha-settings-v1\nroom_sensor={sensor}\n')
+        self.path.with_suffix('.conf.target').write_text('heisha-settings-v1\nroom_target=200\n')
         first = self.start_service()
         self.until(lambda: self.command(first)['master'])
         self.assertEqual(commands.get(timeout=3).payload, b'3')
@@ -857,12 +857,12 @@ class ServiceTests(unittest.TestCase):
                              ("Heatpump_State", "1"), ("Defrosting_State", "0"),
                              ("Heating_Mode", "0"), ("Z1_Heat_Request_Temp", "-2")):
             self.feedback(observer, "main/" + topic, value)
-        root = "aquarea_panel/service_test/"
+        root = "heisha_panel/service_test/"
         sensor = "sensors/service_room/temperature"
         for topic, value in ((sensor, "20"), (root + "room_sensor", sensor),
                              (root + "room_target", "20.0"), (root + "curve_auto", "1")):
             observer.publish(topic, value, qos=1, retain=True).wait_for_publish(3)
-        self.path.with_suffix(".conf.mqtt").write_text(f"aquarea-settings-v1\nmqtt=external 127.0.0.1:{port}\n")
+        self.path.with_suffix(".conf.mqtt").write_text(f"heisha-settings-v1\nmqtt=external 127.0.0.1:{port}\n")
         service = self.start_service()
         self.until(lambda: self.command(service)["target_known"])
         offsets = "050,050,050,050,050,200,200,351,351,351"
@@ -898,9 +898,9 @@ class ServiceTests(unittest.TestCase):
         sensor, target = 'sensors/service_room/temperature', 'sensors/service_room/target_temperature'
         for topic, value in ((sensor, '19'), (target, '21')):
             observer.publish(topic, value, qos=1, retain=True).wait_for_publish(3)
-        self.path.with_suffix('.conf.mqtt').write_text(f'aquarea-settings-v1\nmqtt=external 127.0.0.1:{external}\n')
-        self.path.with_suffix('.conf.room').write_text(f'aquarea-settings-v1\nroom_sensor={sensor}\n')
-        self.path.with_suffix('.conf.listen').write_text(f'aquarea-settings-v1\ntarget_topic={target}\n')
+        self.path.with_suffix('.conf.mqtt').write_text(f'heisha-settings-v1\nmqtt=external 127.0.0.1:{external}\n')
+        self.path.with_suffix('.conf.room').write_text(f'heisha-settings-v1\nroom_sensor={sensor}\n')
+        self.path.with_suffix('.conf.listen').write_text(f'heisha-settings-v1\ntarget_topic={target}\n')
         service = self.start_service()
         self.until(lambda: self.command(service)['master'] and self.command(service)['target_known'])
         observer.publish(target, '20', qos=1, retain=True).wait_for_publish(3)
@@ -931,9 +931,9 @@ class ServiceTests(unittest.TestCase):
                              ("Operating_Mode_State", "4"), ("Heatpump_State", "1"), ("Defrosting_State", "0")):
             self.feedback(observer, "main/" + topic, value)
         sensor = "sensors/service_room/temperature"
-        self.path.with_suffix(".conf.mqtt").write_text(f"aquarea-settings-v1\nmqtt=external 127.0.0.1:{external}\n")
-        self.path.with_suffix(".conf.room").write_text(f"aquarea-settings-v1\nroom_sensor={sensor}\n")
-        self.path.with_suffix(".conf.target").write_text("aquarea-settings-v1\nroom_target=205\n")
+        self.path.with_suffix(".conf.mqtt").write_text(f"heisha-settings-v1\nmqtt=external 127.0.0.1:{external}\n")
+        self.path.with_suffix(".conf.room").write_text(f"heisha-settings-v1\nroom_sensor={sensor}\n")
+        self.path.with_suffix(".conf.target").write_text("heisha-settings-v1\nroom_target=205\n")
         service = self.start_service()
         self.until(lambda: self.command(service)["master"])
         for temperature, expected in (("20.4", "23"), ("20.5", "19")):
@@ -958,7 +958,7 @@ class ServiceTests(unittest.TestCase):
         host = self.start_service()
         self.until(lambda: self.command(host)['master'], timeout=5)
         self.path.with_suffix('.conf.mqtt').write_text(
-            f'aquarea-settings-v1\nmqtt=external 127.0.0.1:{self.local_port}\n')
+            f'heisha-settings-v1\nmqtt=external 127.0.0.1:{self.local_port}\n')
         follower = self.start_service()
         self.until(lambda: self.command(follower)['master'] and not self.command(host)['master'])
         self.until(lambda: self.command(host)['panels'] == self.command(follower)['panels'] == 2)
@@ -969,7 +969,7 @@ class ServiceTests(unittest.TestCase):
     def test_four_panels_settle_on_one_master_and_fail_over_without_fighting(self):
         external = self.start_broker()
         _, commands = self.connect(external)
-        self.path.with_suffix('.conf.mqtt').write_text(f'aquarea-settings-v1\nmqtt=external 127.0.0.1:{external}\n')
+        self.path.with_suffix('.conf.mqtt').write_text(f'heisha-settings-v1\nmqtt=external 127.0.0.1:{external}\n')
         panels = []
         for _ in range(4):
             panel = self.start_service()
@@ -992,10 +992,10 @@ class ServiceTests(unittest.TestCase):
 
     def test_ownership_ack_stall_revokes_master_and_does_not_accumulate_heartbeats(self):
         external = self.start_broker()
-        _, announcements = self.connect(external, 'aquarea_panel/service_test/cv_master')
+        _, announcements = self.connect(external, 'heisha_panel/service_test/cv_master')
         proxy = WireProxy(external)
         self.addCleanup(proxy.close)
-        self.path.with_suffix('.conf.mqtt').write_text(f'aquarea-settings-v1\nmqtt=external 127.0.0.1:{proxy.port}\n')
+        self.path.with_suffix('.conf.mqtt').write_text(f'heisha-settings-v1\nmqtt=external 127.0.0.1:{proxy.port}\n')
         panel = self.start_service()
         self.until(lambda: self.command(panel)['master'])
         self.until(lambda: len(proxy.pairs) >= 2)
@@ -1015,10 +1015,10 @@ class ServiceTests(unittest.TestCase):
         external = self.start_broker()
         proxy = WireProxy(external)
         self.addCleanup(proxy.close)
-        self.path.with_suffix('.conf.mqtt').write_text(f'aquarea-settings-v1\nmqtt=external 127.0.0.1:{proxy.port}\n')
+        self.path.with_suffix('.conf.mqtt').write_text(f'heisha-settings-v1\nmqtt=external 127.0.0.1:{proxy.port}\n')
         first = self.start_service()
         self.until(lambda: self.command(first)['master'])
-        self.path.with_suffix('.conf.mqtt').write_text(f'aquarea-settings-v1\nmqtt=external 127.0.0.1:{external}\n')
+        self.path.with_suffix('.conf.mqtt').write_text(f'heisha-settings-v1\nmqtt=external 127.0.0.1:{external}\n')
         second = self.start_service()
         self.until(lambda: self.command(second)['master'] and not self.command(first)['master'])
         proxy.pairs[0]['server'].shutdown(socket.SHUT_RDWR)

@@ -7,7 +7,7 @@ import subprocess
 import tempfile
 
 root = Path(__file__).resolve().parents[1]
-with tempfile.TemporaryDirectory(prefix="aquarea-heishamon-") as temporary:
+with tempfile.TemporaryDirectory(prefix="heisha-heishamon-") as temporary:
     binary = Path(temporary) / "test_heishamon"
     subprocess.run([
         *shlex.split(os.environ.get("HOST_CC", "cc")),

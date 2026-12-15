@@ -94,7 +94,7 @@ int main(void)
     puts("Firmware NVS validation passed: valid, missing, NUL, newline, truncated and oversized values.");
 }
 """
-with tempfile.TemporaryDirectory(prefix="aquarea-nvs-test-") as temporary:
+with tempfile.TemporaryDirectory(prefix="heisha-nvs-test-") as temporary:
     directory = Path(temporary)
     for name, content in HEADERS.items():
         (directory / name).write_text(content)

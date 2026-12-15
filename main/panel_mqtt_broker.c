@@ -173,7 +173,7 @@ bool panel_mqtt_broker_publish_prevention(bool enabled)
 {
     char prefix[PANEL_HEISHAMON_PREFIX_MAX + 1], topic[PANEL_HEISHAMON_PREFIX_MAX + 48];
     if (!panel_heishamon_prefix(prefix, sizeof(prefix))) return false;
-    snprintf(topic, sizeof(topic), "aquarea_panel/%s/prevent_tank_heating", prefix);
+    snprintf(topic, sizeof(topic), "heisha_panel/%s/prevent_tank_heating", prefix);
     return panel_mqtt_publish_target(topic, enabled ? "1" : "0");
 }
 

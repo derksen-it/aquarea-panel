@@ -1,4 +1,4 @@
-# Adapted from the Waveshare LVGL example for a standalone aquarea-panel project.
+# Adapted from the Waveshare LVGL example for the standalone Heisha Panel project.
 # The following lines of boilerplate have to be in your project's
 # CMakeLists in this exact order for cmake to work correctly
 cmake_minimum_required(VERSION 3.5)
@@ -7,7 +7,7 @@ if(DEFINED IDF_TARGET AND NOT IDF_TARGET STREQUAL "esp32p4")
     message(FATAL_ERROR "This is the P4 project. Use ./build.sh s3 for the S3 profile.")
 endif()
 
-set(IDF_TARGET "esp32p4" CACHE STRING "Aquarea P4 target")
+set(IDF_TARGET "esp32p4" CACHE STRING "Heisha Panel P4 target")
 set(SDKCONFIG_DEFAULTS "${CMAKE_CURRENT_LIST_DIR}/sdkconfig.defaults.hardware")
 if(EXISTS "${CMAKE_CURRENT_LIST_DIR}/sdkconfig.defaults")
     list(APPEND SDKCONFIG_DEFAULTS "${CMAKE_CURRENT_LIST_DIR}/sdkconfig.defaults")
@@ -19,4 +19,4 @@ include($ENV{IDF_PATH}/tools/cmake/project.cmake)
 
 add_compile_options(-Wno-format)
 set(PROJECT_VER "0.2.0")
-project(aquarea_panel)
+project(heisha_panel)

@@ -183,7 +183,7 @@ static void wifi_event(void *arg, esp_event_base_t base, int32_t id, void *data)
         xEventGroupSetBits(events, GOT_IP);
         atomic_store(&state, PANEL_WIFI_CONNECTED);
         ESP_LOGI(TAG, "IP address: " IPSTR, IP2STR(&event->ip_info.ip));
-#if CONFIG_AQUAREA_OTA_ENABLED
+#if CONFIG_HEISHA_OTA_ENABLED
         ESP_LOGI(TAG, "Update page: http://" IPSTR "/", IP2STR(&event->ip_info.ip));
 #endif
     }

@@ -2,7 +2,7 @@
 """Test the actual desktop broker using Paho MQTT (pip install paho-mqtt==2.1.0).
 
 Build desktop first. Port 1884 must be free. No firmware or real heat pump is used.
-Set AQUAREA_TEST_MQTT_EXTERNAL=1 to test just the simulator against an already
+Set HEISHA_TEST_MQTT_EXTERNAL=1 to test just the simulator against an already
 running localhost broker, using unique test prefixes and leaving it running.
 """
 
@@ -21,22 +21,22 @@ import uuid
 import paho.mqtt.client as mqtt
 
 ROOT = Path(__file__).resolve().parents[1]
-BINARY = ROOT / "build/desktop/aquarea_panel_desktop"
+BINARY = ROOT / "build/desktop/heisha_panel_desktop"
 
 
 class DesktopBrokerTest(unittest.TestCase):
     def setUp(self):
         self.clients = []
         self.process = None
-        settings = tempfile.TemporaryDirectory(prefix="aquarea-mqtt-settings-")
+        settings = tempfile.TemporaryDirectory(prefix="heisha-mqtt-settings-")
         self.addCleanup(settings.cleanup)
         self.env = dict(os.environ, SDL_VIDEODRIVER="dummy", SDL_RENDER_DRIVER="software",
-                        AQUAREA_SETTINGS_FILE=str(Path(settings.name) / "settings.conf"))
+                        HEISHA_SETTINGS_FILE=str(Path(settings.name) / "settings.conf"))
         self.log = tempfile.TemporaryFile(mode="a+")
         self.addCleanup(self.log.close)
         self.addCleanup(self.cleanup)
-        self.prefix = "aquarea_test/" + uuid.uuid4().hex
-        self.external = os.environ.get("AQUAREA_TEST_MQTT_EXTERNAL") == "1"
+        self.prefix = "heisha_test/" + uuid.uuid4().hex
+        self.external = os.environ.get("HEISHA_TEST_MQTT_EXTERNAL") == "1"
         if self.external:
             if not self._testMethodName.startswith("test_heishamon_simulator_"):
                 self.skipTest("External broker mode only runs simulator tests")
@@ -218,7 +218,7 @@ class DesktopBrokerTest(unittest.TestCase):
             process.stderr.close()
 
     def test_screenshot_stops_broker(self):
-        with tempfile.TemporaryDirectory(prefix="aquarea-mqtt-preview-") as temporary:
+        with tempfile.TemporaryDirectory(prefix="heisha-mqtt-preview-") as temporary:
             output = Path(temporary) / "preview.bmp"
             result = subprocess.run(
                 [str(BINARY), "--screenshot", str(output)], cwd=ROOT,
