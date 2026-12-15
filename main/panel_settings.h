@@ -26,6 +26,12 @@ void panel_settings_stop(void);
 bool panel_settings_save_host(const char *host);
 /* First-run connection check before the board starts its MQTT service. */
 bool panel_settings_setup_connect(const char *host);
+#if defined(ESP_PLATFORM) || defined(PANEL_WIFI_UI_TEST)
+#define PANEL_SETUP_HOST "heishamon.local"
+void panel_settings_discover_host(void);
+/* Returns false while resolving, then an IPv4 address or an empty string. */
+bool panel_settings_discovery_result(char ip[16]);
+#endif
 /* Wizard-only lookup. A completed lookup returns an empty address on failure. */
 void panel_settings_request_broker(void);
 bool panel_settings_broker_result(char *address, size_t capacity);

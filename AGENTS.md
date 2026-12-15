@@ -6,6 +6,19 @@ Panel coordination and preferences use `heisha_panel/<prefix>/`. Keep the
 HeishaMon prefix and external sensor topics independent of the product name.
 The Android application ID is `org.heisha.panel`.
 
+## P4 hardware test — December 15, 2026
+
+- The physical Waveshare ESP32-P4-WIFI6-Touch-LCD-4B had chip revision 1.3,
+  an ST7703 display and a GT911 touch controller. The separate build in
+  `build/p4-rev1/` used `CONFIG_ESP32P4_SELECTS_REV_LESS_V3=y` and
+  `CONFIG_ESP32P4_REV_MIN_100=y`. The default P4 build requires revision 3.0
+  or newer and is incompatible with this board.
+- USB flashing and boot succeeded. The serial log confirmed display and
+  touch initialization. Wi-Fi worked and reconnected using saved settings
+  after an application-only USB update and restart. ESP-Hosted reported a
+  C6 version mismatch and RPC timeouts. The C6 firmware was unchanged.
+  These tests did not verify Bluetooth, HeishaMon HTTP reads or OTA on P4.
+
 ## Default for all current and future settings
 
 - Settings may be hidden. A hidden setting has no panel UI control and follows

@@ -16,6 +16,7 @@
 #include <arpa/inet.h>
 #ifdef ESP_PLATFORM
 #include "esp_pthread.h"
+#include <netdb.h>
 #endif
 
 #define RESPONSE_CAPACITY (64 * 1024)
@@ -1023,12 +1024,67 @@ static void process_broker_lookup(void)
     pthread_mutex_unlock(&mutex);
 }
 
+#ifdef ESP_PLATFORM
+static struct {
+    unsigned id;
+    bool pending;
+    char ip[INET_ADDRSTRLEN];
+} discovery;
+
+void panel_settings_discover_host(void)
+{
+    pthread_mutex_lock(&mutex);
+    ++discovery.id;
+    discovery.pending = true;
+    pthread_mutex_unlock(&mutex);
+}
+
+bool panel_settings_discovery_result(char ip[16])
+{
+    pthread_mutex_lock(&mutex);
+    bool ready = !discovery.pending;
+    if (ready) strcpy(ip, discovery.ip);
+    pthread_mutex_unlock(&mutex);
+    return ready;
+}
+
+static void process_discovery(void)
+{
+    pthread_mutex_lock(&mutex);
+    bool pending = discovery.pending;
+    unsigned id = discovery.id;
+    pthread_mutex_unlock(&mutex);
+    if (!pending) return;
+
+    // lwIP sends .local queries over mDNS. Keep DNS waits off the GUI thread.
+    struct addrinfo hints = { .ai_family = AF_INET, .ai_socktype = SOCK_STREAM };
+    struct addrinfo *result = NULL;
+    char ip[INET_ADDRSTRLEN] = "";
+    if (getaddrinfo(PANEL_SETUP_HOST, NULL, &hints, &result) == 0 && result) {
+        const struct sockaddr_in *address = (const struct sockaddr_in *)result->ai_addr;
+        if (address->sin_addr.s_addr != INADDR_ANY && address->sin_addr.s_addr != INADDR_BROADCAST)
+            inet_ntop(AF_INET, &address->sin_addr, ip, sizeof(ip));
+        freeaddrinfo(result);
+    }
+
+    pthread_mutex_lock(&mutex);
+    if (id == discovery.id) {
+        strcpy(discovery.ip, ip);
+        discovery.pending = false;
+    }
+    pthread_mutex_unlock(&mutex);
+}
+#endif
+
 static void *settings_worker(void *argument)
 {
     (void)argument;
     unsigned retry_seconds = 5, retry_version = 0;
     uint64_t retry_at = 0, tank_save_retry = 0, preference_retry = 0, host_deadline = 0;
     while (!panel_settings_cancelled()) {
+#ifdef ESP_PLATFORM
+        process_discovery();
+#endif
         process_broker_lookup();
         if (panel_now_ms() >= preference_retry && !save_received_preferences()) {
             fprintf(stderr, "Cannot save received preferences, retrying in 5 seconds\n");

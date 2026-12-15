@@ -13,6 +13,14 @@
 #include "panel_wifi_setup.h"
 static uint32_t typing_time;
 static uint32_t gui_ticks(void) { return SDL_GetTicks() + typing_time; }
+static const char *discovered_ip;
+void panel_settings_discover_host(void) { discovered_ip = NULL; }
+bool panel_settings_discovery_result(char ip[16])
+{
+    if (!discovered_ip) return false;
+    strcpy(ip, discovered_ip);
+    return true;
+}
 static panel_wifi_view_t wifi;
 void panel_wifi_snapshot(panel_wifi_view_t *view) { *view = wifi; }
 void panel_wifi_scan(void)
@@ -241,8 +249,35 @@ int main(int argc, char **argv)
     wifi.save_failed = false;
     tap_button(pointer, lv_obj_get_parent(find_text(setup, "Next")));
     assert(find_text(screen, "Step 2 of 3") && !find_text(screen, "TANK"));
+    const char *choices[] = { "heishamon.local", "192.168.100.123" };
+    for (int i = 0; i < 2; ++i) {
+        assert(find_text(screen, "Looking for heishamon.local..."));
+        discovered_ip = choices[1];
+        typing_time += 1100;
+        lv_timer_handler();
+        assert(find_text(screen, "HeishaMon found. Use the name or IP address?"));
+        lv_obj_t *field = find_type(screen, &lv_textarea_class);
+        assert(!*lv_textarea_get_text(field));
+        tap_button(pointer, lv_obj_get_parent(find_text(screen, choices[i])));
+        assert(!strcmp(lv_textarea_get_text(field), choices[i]));
+        panel_settings_snapshot_t saved;
+        panel_settings_snapshot(&saved);
+        assert(!*saved.host && !find_text(screen, "Step 3 of 3"));
+        click_text(screen, "Back");
+        click_text(screen, "Next");
+    }
+    lv_textarea_set_text(find_type(screen, &lv_textarea_class), "custom.local");
+    discovered_ip = choices[1];
+    typing_time += 1100;
+    lv_timer_handler();
+    assert(!find_text(screen, choices[1]));
+    assert(!strcmp(lv_textarea_get_text(find_type(screen, &lv_textarea_class)), "custom.local"));
     click_text(screen, "Back");
     click_text(screen, "Next");
+    discovered_ip = "";
+    typing_time += 1100;
+    lv_timer_handler();
+    assert(find_text(screen, "HeishaMon not found. Enter an IP address or hostname."));
     click_text(screen, "Connect");
     assert(!find_text(screen, "MQTT settings"));
     lv_obj_t *host = find_type(screen, &lv_textarea_class);

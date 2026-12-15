@@ -32,12 +32,14 @@ Both profiles compile successfully on macOS.
 
 - **S3** — We tested the display, touchscreen, Wi-Fi, HeishaMon readings over
   HTTP and OTA firmware updates on the physical board.
-- **P4** — Physical board testing is still pending.
+- **P4** — We tested display and touchscreen initialization, Wi-Fi and USB
+  firmware updates on the physical board.
 
 Use the profile that matches your board. The firmware files are not interchangeable.
-The P4 preset requires chip revision **3.0 or newer** and the **ST7703**
+The default P4 preset requires chip revision **3.0 or newer** and the **ST7703**
 display controller. Check both before flashing. The P4 profile does not
-support the JD9365DA display variant.
+support the JD9365DA display variant. We used a custom build for the
+revision **1.3** board we tested.
 
 ## Room sensors used for testing
 
@@ -222,8 +224,10 @@ the home screen. Desktop and Android use the system network and skip the wizard.
    Tap **Scan** to refresh the list. Enter the password and tap **Connect**.
    The 30-second connection trial starts when you tap **Connect**. Once the
    panel has an IP address and saves the network, tap **Next**.
-2. **HeishaMon**. Enter the IP address or hostname of your HeishaMon and tap
-   **Connect**. The panel advances after it reads HeishaMon data over HTTP.
+2. **HeishaMon**. The panel looks up `heishamon.local` using mDNS. If found,
+   tap the hostname or the displayed IP address to fill in the address field.
+   You can also type an address at any time. Tap **Connect** to save it.
+   The panel advances after it reads HeishaMon data over HTTP.
    If the connection fails, the panel retries automatically. Tap **Connect**
    to retry immediately, edit the address, or use **Back** to change networks.
 3. **MQTT settings**. Choose **Internal broker** to run the broker on the

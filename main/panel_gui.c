@@ -48,7 +48,8 @@ static bool tank_control_save_failed;
 static bool settings_closing, mqtt_closing;
 #ifdef PANEL_RADIO_UI
 static bool setup_active, checking_host, importing_broker;
-static lv_obj_t *wifi_next;
+static lv_obj_t *wifi_next, *host_choices;
+static bool discovering_host;
 static void setup_finish(lv_event_t *event);
 #else
 #define setup_active false
@@ -609,10 +610,19 @@ static lv_obj_t *address_keyboard(lv_obj_t *parent, lv_obj_t *input, lv_event_cb
     return keyboard;
 }
 
+#ifdef PANEL_RADIO_UI
+static void dismiss_discovery(void)
+{
+    discovering_host = false;
+    if (host_choices) lv_obj_add_flag(host_choices, LV_OBJ_FLAG_HIDDEN);
+}
+#endif
+
 static void host_changed(lv_event_t *event)
 {
 #ifdef PANEL_RADIO_UI
     checking_host = false;
+    dismiss_discovery();
 #endif
     (void)event;
     if (settings_message) lv_obj_add_flag(settings_message, LV_OBJ_FLAG_HIDDEN);
@@ -1325,6 +1335,8 @@ static void host_input(const char *host)
 static void setup_back_wifi(lv_event_t *event)
 {
     checking_host = false;
+    dismiss_discovery();
+    host_choices = NULL;
     close_settings(event);
     open_wifi(NULL);
 }
@@ -1343,6 +1355,7 @@ static void setup_connect(lv_event_t *event)
         show_settings_message("Enter an IP address or hostname, optionally with :port");
         return;
     }
+    dismiss_discovery();
     if (!panel_settings_setup_connect(host)) {
         show_settings_message("Cannot save setup. Check storage and try again.");
         return;
@@ -1358,6 +1371,29 @@ static void setup_keyboard_done(lv_event_t *event)
     else setup_connect(event);
 }
 
+static void choose_host(lv_event_t *event)
+{
+    lv_obj_t *button = lv_event_get_current_target(event);
+    hide_keyboard(NULL);
+    lv_textarea_set_text(settings_host, lv_label_get_text(lv_obj_get_child(button, 0)));
+    show_settings_message("Tap Connect to check this address.");
+}
+
+static void refresh_discovery(void)
+{
+    char ip[16];
+    if (!panel_settings_discovery_result(ip)) return;
+    discovering_host = false;
+    if (!*ip) {
+        show_settings_message("HeishaMon not found. Enter an IP address or hostname.");
+        return;
+    }
+    show_settings_message("HeishaMon found. Use the name or IP address?");
+    host_choices = box(settings_overlay, 32, 326, 656, 60, BG, 0);
+    setup_button(host_choices, PANEL_SETUP_HOST, 0, 0, 320, choose_host);
+    setup_button(host_choices, ip, 336, 0, 320, choose_host);
+}
+
 static void setup_host(void)
 {
     settings_overlay = box(lv_screen_active(), 0, 0, 720, 720, BG, 0);
@@ -1369,7 +1405,9 @@ static void setup_host(void)
     panel_settings_snapshot(&settings);
     host_input(settings.host);
     setup_button(settings_overlay, "Connect", 478, 154, 210, setup_connect);
-    settings_message = label(settings_overlay, "Connect to HeishaMon to continue.", 32, 250, body_font(), WATER);
+    discovering_host = true;
+    panel_settings_discover_host();
+    settings_message = label(settings_overlay, "Looking for " PANEL_SETUP_HOST "...", 32, 240, body_font(), WATER);
     lv_obj_set_width(settings_message, px(656));
     settings_keyboard = address_keyboard(settings_overlay, settings_host, setup_keyboard_done);
 }
@@ -1721,6 +1759,7 @@ static void refresh(lv_timer_t *timer)
 {
 #ifdef PANEL_RADIO_UI
     refresh_wifi();
+    if (setup_active && discovering_host) refresh_discovery();
     if (setup_active && importing_broker) refresh_broker_import();
     if (setup_active && !checking_host) return;
 #endif
@@ -1960,7 +1999,8 @@ static void refresh(lv_timer_t *timer)
 static void reset_screen(void)
 {
 #ifdef PANEL_RADIO_UI
-    wifi_overlay = ble_overlay = wifi_next = NULL;
+    wifi_overlay = ble_overlay = wifi_next = host_choices = NULL;
+    discovering_host = false;
     setup_active = checking_host = importing_broker = false;
 #endif
     if (refresh_timer) { lv_timer_delete(refresh_timer); refresh_timer = NULL; }
