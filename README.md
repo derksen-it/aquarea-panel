@@ -318,10 +318,16 @@ For panels outside Bluetooth range, enable **Share** on a panel that receives
 the meter directly. For example, a meter with address `AA:BB:CC:DD:EE:FF`
 publishes `21.7` for 21.7 °C on `sensors/switchbot_AABBCCDDEEFF/temperature`.
 The panel publishes at most once every 10 seconds per shared meter.
-These individual meter messages are never retained. The master also publishes
-the selected room temperature on a separate retained topic, even with **Share** off.
-After 60 seconds without fresh data the temperature becomes unknown and
-automatic room control waits for a new reading. The meter then disappears
+The broker retains the last shared temperature for each meter. A newly connected
+panel displays that value immediately in the usual format. The value may be old.
+Only a live MQTT or Bluetooth reading can drive automatic control or update
+the master's separate retained room temperature topic. The master publishes
+that topic even with **Share** off.
+
+Turning off **Share** stops new publications from this panel. The broker keeps
+the last retained value until another publication replaces or clears it.
+Without a live reading, the initial display expires after 60 seconds. Live
+meter readings also expire after 60 seconds without an update. The meter then disappears
 from the list unless **Share** or **Use** is checked. If MQTT disconnects,
 a direct Bluetooth reading remains valid for up to 60 seconds from reception.
 

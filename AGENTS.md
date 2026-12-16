@@ -96,10 +96,12 @@ only if the user explicitly requests it.
   None. Neither action implicitly changes the other.
 - Each panel publishes only explicitly shared, directly received meters on
   `sensors/switchbot_<12 uppercase MAC digits>/temperature` as decimal °C
-  via the existing non-retained broker path, including followers and
-  unselected meters. Never forward an MQTT observation on a meter topic. Reject
-  retained replay and expire these periodic readings after 60 seconds on
-  all platforms, including control dispatch. Prefer a direct reading for
+  via the retained broker path, including followers and unselected meters.
+  Never forward an MQTT observation on a meter topic. Show retained replay
+  in the normal display format for up to 60 seconds after receipt, without
+  overriding live measurements. Keep replay out of CV, Powerful and the
+  master room output even when selection arrives later. Expire live readings
+  after 60 seconds, including at control dispatch. Prefer a direct reading for
   ten seconds to suppress echoes, then show newer live MQTT readings in
   both the Bluetooth list and room control. On broker loss, fall back to
   fresh direct observations without extending their lifetime. Ordinary room topics retain
@@ -109,7 +111,7 @@ only if the user explicitly requests it.
   This output follows the shared room model, including MQTT and direct BLE
   with Share off. Publish on value changes and ownership changes. Clear it
   with an empty retained payload when unknown. Never consume it as a sensor
-  or preference. Keep individual meter topics non-retained and opt-in.
+  or preference. Keep individual meter publishing opt-in.
 - Run tests/test_heishamon.py, tests/test_heishamon_gui.py and
   tests/test_mqtt_service.py for decoding, selection and distribution.
   Physical radio reception and coexistence need separate board tests.

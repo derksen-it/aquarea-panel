@@ -111,7 +111,7 @@ void panel_mqtt_broker_tick(void)
 {
     panel_settings_sync_tick(panel_master_can_heat(), panel_mqtt_publish_target);
     publish_room_temperature();
-    panel_room_meter_publish(panel_now_ms(), panel_mqtt_publish);
+    panel_room_meter_publish(panel_now_ms(), panel_mqtt_publish_target);
     panel_control_broker_tick();
 }
 

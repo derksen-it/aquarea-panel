@@ -121,7 +121,7 @@ typedef struct {
     uint64_t radio_ms, published_ms;
     /* Discovery lifetime is independent of control and local target edits. */
     uint64_t visible_until_ms;
-    bool local_meter;
+    bool local_meter, cached_meter;
 } panel_room_sensor_t;
 typedef struct {
     panel_room_sensor_t sensors[PANEL_ROOM_DISCOVERY_MAX];

@@ -83,13 +83,16 @@ int main(void) {
         panel_settings_snapshot(&settings);
         panel_room_control_input_t room;
         panel_room_control_input(&room);
+        panel_room_snapshot_t display;
+        panel_room_snapshot(panel_now_ms(), &display);
         panel_master_snapshot_t master;
         panel_master_snapshot(&master);
-        printf("STATE {\"ok\":%s,\"external\":%s,\"live\":%s,\"flow_known\":%s,\"flow\":%.1f,\"available\":%s,\"busy\":%s,\"message\":\"%s\",\"room_known\":%s,\"room\":%.1f,\"target_known\":%s,\"target\":%.1f,\"tank_ui\":%d,\"tank_pump\":%.0f,\"prevent\":%s,\"master\":%s,\"panels\":%u,\"id\":\"%s\",\"owner\":\"%s\"}\n",
+        printf("STATE {\"ok\":%s,\"external\":%s,\"live\":%s,\"flow_known\":%s,\"flow\":%.1f,\"available\":%s,\"busy\":%s,\"message\":\"%s\",\"display_known\":%s,\"display\":%.1f,\"room_known\":%s,\"room\":%.1f,\"target_known\":%s,\"target\":%.1f,\"tank_ui\":%d,\"tank_pump\":%.0f,\"prevent\":%s,\"master\":%s,\"panels\":%u,\"id\":\"%s\",\"owner\":\"%s\"}\n",
           ok ? "true" : "false", settings.mqtt_external ? "true" : "false",
           model.mqtt_status == PANEL_HM_LIVE ? "true" : "false",
           model.fields[PANEL_HM_FLOW_TEMP].known ? "true" : "false", (double)model.fields[PANEL_HM_FLOW_TEMP].value,
           control.available ? "true" : "false", control.busy ? "true" : "false", control.message,
+          display.temperature.known ? "true" : "false", (double)display.temperature.value,
           room.temperature.known ? "true" : "false", (double)room.temperature.value,
           room.target.known ? "true" : "false", (double)room.target.value,
           control.tank_target, (double)model.fields[PANEL_HM_TANK_TARGET].value,
@@ -379,8 +382,28 @@ class ServiceTests(unittest.TestCase):
         self.assertEqual(messages.get(timeout=4).payload, b"21.7")
         self.assertFalse(self.command(service)["room_known"])
         _, replay = self.connect(self.local_port, topic)
-        with self.assertRaises(queue.Empty):
-            replay.get(timeout=1)
+        reading = replay.get(timeout=3)
+        self.assertTrue(reading.retain)
+        self.assertEqual(reading.payload, b"21.7")
+
+    def test_meter_preview_on_new_panel(self):
+        port = self.start_broker()
+        topic = "sensors/switchbot_AABBCCDDEEFF/temperature"
+        client, messages = self.connect(port, topic)
+        client.publish(topic, "21.7", qos=1, retain=True).wait_for_publish(3)
+        messages.get(timeout=3)
+        client.publish("heisha_panel/service_test/room_sensor", topic, qos=1, retain=True).wait_for_publish(3)
+        self.path.with_suffix(".conf.mqtt").write_text(f"heisha-settings-v1\nmqtt=external 127.0.0.1:{port}\n")
+        panel = self.start_service()
+        self.until(lambda: self.command(panel)["display_known"])
+        state = self.command(panel)
+        self.assertEqual(state["display"], 21.7)
+        self.assertFalse(state["room_known"])
+        self.assertTrue(messages.empty())
+        client.publish(topic, "21.8", qos=1, retain=True).wait_for_publish(3)
+        self.until(lambda: self.command(panel)["room_known"])
+        state = self.command(panel)
+        self.assertEqual((state["display"], state["room"]), (21.8, 21.8))
 
     def test_meter_topics_from_follower(self):
         port = self.start_broker()
@@ -408,8 +431,9 @@ class ServiceTests(unittest.TestCase):
         self.assertTrue(all(m.payload == b"21.7" and not m.retain for m in received))
         self.until(lambda: self.command(peer)["room_known"] and self.command(peer)["room"] == 21.7)
         _, replay = self.connect(port, "sensors/+/temperature")
-        with self.assertRaises(queue.Empty):
-            replay.get(timeout=1)
+        saved = [replay.get(timeout=3) for _ in topics]
+        self.assertEqual({m.topic for m in saved}, set(topics))
+        self.assertTrue(all(m.retain and m.payload == b"21.7" for m in saved))
         self.assertTrue(messages.empty())
         # Changing Use on the other panel updates the shared topic without
         # transferring any local publishing permissions.

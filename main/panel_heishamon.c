@@ -385,7 +385,8 @@ static bool external_select(panel_room_snapshot_t *source, const char *topic, bo
         strcpy(source->selected, topic);
         memset(&source->temperature, 0, sizeof(source->temperature));
         for (size_t i = 0; i < source->count; ++i)
-            if (!strcmp(source->sensors[i].topic, topic)) source->temperature = source->sensors[i].temperature;
+            if (!source->sensors[i].cached_meter && !strcmp(source->sensors[i].topic, topic))
+                source->temperature = source->sensors[i].temperature;
         if (target) {
             shared_target_received = source->temperature.known;
             shared_target_tenths = source->temperature.known ? (int)lroundf(source->temperature.value * 10) : 0;
@@ -433,10 +434,10 @@ bool panel_room_topic_visible(const panel_room_snapshot_t *view, size_t index, u
 
 /* Keep the ordinary MQTT and Meter Plus quotas independent. When the meter
  * quota fills, make room for a saved publisher before an incidental reading. */
-static size_t discovery_slot(const panel_room_snapshot_t *source, const char *topic, uint64_t now)
+static size_t discovery_slot(const panel_room_snapshot_t *source, const char *topic, uint64_t now, bool cached)
 {
     bool meter = panel_room_meter_id(topic) != NULL;
-    size_t count = 0, expired = SIZE_MAX, oldest = SIZE_MAX, selected = SIZE_MAX;
+    size_t count = 0, expired = SIZE_MAX, oldest = SIZE_MAX, selected = SIZE_MAX, preview = SIZE_MAX;
     for (size_t i = 0; i < source->count; ++i) {
         const panel_room_sensor_t *entry = &source->sensors[i];
         if ((panel_room_meter_id(entry->topic) != NULL) != meter) continue;
@@ -451,12 +452,15 @@ static size_t discovery_slot(const panel_room_snapshot_t *source, const char *to
             selected = i;
             continue;
         }
+        if (entry->cached_meter) preview = i;
         if (oldest == SIZE_MAX || entry->temperature.updated_ms < source->sensors[oldest].temperature.updated_ms)
             oldest = i;
     }
     if (count < PANEL_ROOM_SENSOR_MAX) return source->count;
     if (expired != SIZE_MAX) return expired;
     if (!meter) return SIZE_MAX;
+    if (cached) return !strcmp(source->selected, topic) ? preview : SIZE_MAX;
+    if (preview != SIZE_MAX) return preview;
     if (meter_shared(topic) && oldest == SIZE_MAX) {
         /* All remaining slots are shared except the selected, unshared meter.
          * Its current value is held separately for room control. */
@@ -481,7 +485,9 @@ static bool external_receive_locked(panel_room_snapshot_t *source, const char *t
         }
     }
     panel_hm_reading_t reading = {.known = valid, .value = value, .updated_ms = now};
-    if (!strcmp(source->selected, topic)) {
+    bool cached = replay && !target && panel_room_meter_id(topic);
+    if (cached && !valid) return true;
+    if (!cached && !strcmp(source->selected, topic)) {
         /* A retained subscription snapshot may arrive before or after our first
          * publish. Only live feedback can supersede an explicit pending edit. */
         if (target && replay && (target_pending || shared_target_received ||
@@ -505,13 +511,14 @@ static bool external_receive_locked(panel_room_snapshot_t *source, const char *t
     /* Invalid new publications do not fill the discovery list. */
     if (index == source->count) {
         if (!valid) return true;
-        index = discovery_slot(source, topic, now);
+        index = discovery_slot(source, topic, now, cached);
         if (index == SIZE_MAX) return true;
         if (index == source->count) ++source->count;
         memset(&source->sensors[index], 0, sizeof(source->sensors[index]));
         strcpy(source->sensors[index].topic, topic);
     }
     source->sensors[index].temperature = reading;
+    source->sensors[index].cached_meter = cached;
     if (valid) source->sensors[index].visible_until_ms = now + 15 * 60 * 1000;
     return true;
 }
@@ -570,6 +577,13 @@ void panel_room_snapshot(uint64_t now, panel_room_snapshot_t *snapshot)
     pthread_mutex_lock(&mutex);
     expire_meters(now);
     *snapshot = room_model;
+    /* A retained value has no measurement timestamp. Expose it only in
+     * the display snapshot, never to CV, Powerful or the master output. */
+    if (!snapshot->temperature.known && panel_room_meter_id(snapshot->selected)) {
+        const panel_room_sensor_t *sensor = room_sensor(snapshot->selected);
+        if (sensor && sensor->cached_meter && sensor->temperature.known)
+            snapshot->temperature = sensor->temperature;
+    }
     pthread_mutex_unlock(&mutex);
 }
 
@@ -932,7 +946,9 @@ bool panel_heishamon_receive_mqtt(const char *topic, const void *payload, size_t
     if (panel_room_meter_id(topic)) {
         expire_meters(now_ms);
         panel_room_sensor_t *sensor = room_sensor(topic);
-        if (replay || (sensor && sensor->local_meter && now_ms < sensor->radio_ms + 10000)) {
+        /* Never replace fresh data or extend the preview with a delayed replay. */
+        if (sensor && ((replay && (sensor->temperature.known || sensor->cached_meter || sensor->local_meter)) ||
+                       (sensor->local_meter && now_ms < sensor->radio_ms + 10000))) {
             pthread_mutex_unlock(&mutex);
             return true;
         }
@@ -1139,6 +1155,7 @@ void panel_heishamon_transport_lost(void)
     room_model.temperature.known = false;
     for (size_t i = 0; i < room_model.count; ++i) {
         panel_room_sensor_t *sensor = &room_model.sensors[i];
+        sensor->cached_meter = false;
         if (!sensor->local_meter) {
             sensor->temperature.known = false;
             continue;

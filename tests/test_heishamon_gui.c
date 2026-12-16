@@ -583,7 +583,7 @@ int main(int argc, char **argv)
     assert(lv_dropdown_get_selected(dropdown) == 1);
     assert(strstr(lv_dropdown_get_options(dropdown), "Meter Plus AABBCCDDEEFF  RH 46%  Bat 88%  -63 dBm"));
     const char *remote = "sensors/switchbot_112233445566/temperature";
-    assert(panel_heishamon_receive(remote, "18.5", 4, panel_now_ms()));
+    assert(panel_heishamon_receive_mqtt(remote, "18.5", 4, panel_now_ms(), true));
     lv_obj_t *bluetooth = lv_obj_get_parent(find_text(overlay, "Bluetooth"));
     tap_button(pointer, bluetooth);
     lv_obj_t *sharing = lv_obj_get_parent(find_text(screen, "SwitchBot Meter Plus"));
@@ -592,6 +592,7 @@ int main(int argc, char **argv)
     lv_obj_t *check = find_type(local_row, &lv_checkbox_class);
     lv_obj_t *use = lv_obj_get_child(local_row, -1);
     lv_obj_t *remote_use = lv_obj_get_child(remote_row, -1);
+    assert(find_text(remote_row, "18.5 °C   MQTT"));
     assert(check && !lv_obj_has_state(check, LV_STATE_CHECKED));
     assert(!lv_obj_has_state(use, LV_STATE_CHECKED));
     assert(lv_obj_has_state(find_type(remote_row, &lv_checkbox_class), LV_STATE_DISABLED));
