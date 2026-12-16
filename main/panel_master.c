@@ -352,6 +352,8 @@ void panel_master_tick(const char *host, int port)
         pthread_mutex_lock(&mutex);
         bool current = command_generation == command_revision && state.master && state.generation == generation;
         pthread_mutex_unlock(&mutex);
-        if (current && panel_now_ms() < deadline && !panel_mqtt_lease_cv(topic, value)) panel_master_stop();
+        if (!current || panel_now_ms() >= deadline) return;
+        if (!panel_mqtt_lease_cv(topic, value)) panel_master_stop();
+        else if (sends_switch || sends_zone) panel_control_cv_sent(deadline, session);
     }
 }

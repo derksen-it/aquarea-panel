@@ -46,5 +46,7 @@ bool panel_settings_curve_auto_load(char *value, size_t capacity);
 bool panel_settings_curve_auto_save(const char *value);
 
 
+bool panel_settings_cv_offsets_load(char *value, size_t capacity);
 bool panel_settings_flow_min_load(char *value, size_t capacity);
+bool panel_settings_cv_offsets_save(const char *value);
 bool panel_settings_flow_min_save(const char *value);

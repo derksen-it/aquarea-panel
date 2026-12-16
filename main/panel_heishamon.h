@@ -4,6 +4,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include "panel_switchbot.h"
+#include "panel_curve.h"
 
 #define PANEL_HEISHAMON_DEFAULT_PREFIX "panasonic_heat_pump"
 #define PANEL_HEISHAMON_DEFAULT_STALE_MS 360000
@@ -84,7 +85,7 @@ typedef struct {
     panel_hm_status_t mqtt_status, http_status;
     /* MQTT command lifetime: configure, explicit Offline or broker loss.
      * Repeated Online and HTTP resets do not change this generation. */
-    uint64_t mqtt_generation;
+    uint64_t mqtt_generation, function_revision;
     panel_hm_reading_t fields[PANEL_HM_FIELD_COUNT];
     panel_hm_counter_reading_t counters[PANEL_HM_COUNTER_COUNT];
     panel_hm_power_source_t power_source;
@@ -173,6 +174,9 @@ typedef struct { int tenths; int64_t lowered_at; } panel_flow_min_t;
 void panel_flow_min_restore(panel_flow_min_t value);
 bool panel_flow_min_take_update(panel_flow_min_t *value);
 bool panel_flow_min_learn(panel_flow_min_t previous, panel_flow_min_t value);
+void panel_offsets_restore(const panel_curve_table_t *table);
+bool panel_offsets_take_update(panel_curve_table_t *table);
+void panel_offsets_remember(int target_tenths, int offset);
 void panel_curve_wait_for_sync(bool waiting);
 void panel_room_set_powerful_stop(int tenths);
 void panel_room_set_powerful_threshold(int tenths);
@@ -185,18 +189,12 @@ typedef struct {
     uint64_t powerful_edit;
     int powerful_stop_tenths, cv_margin_tenths;
     bool powerful_stop_enabled, curve_auto, curve_sync_pending;
-    int curve_stage, curve_direction;
-    /* Nonzero until the control worker checks the offset before a target crossing. */
-    int curve_arrival_from;
+    int saved_offset;
     panel_flow_min_t flow_min;
     uint64_t heating_reset, stable_reset;
 } panel_room_control_input_t;
 /* Atomic, compact view of the same selected room and effective UI target. */
 void panel_room_control_input(panel_room_control_input_t *input);
-/* Update the stage only if the selected reading still matches the decision. */
-bool panel_room_curve_set_stage(panel_room_control_input_t *input, int stage, bool takeover);
-
-
 /* Only incoming MQTT feedback can confirm a command, never cached HTTP data. */
 uint64_t panel_heishamon_mqtt_revision(panel_hm_field_t field, int expected, bool *matches);
 

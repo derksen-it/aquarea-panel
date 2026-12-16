@@ -14,18 +14,45 @@ static inline bool panel_room_setpoint_valid(int value)
     return value >= 10 && value <= 30;
 }
 
-static inline bool panel_curve_ready(const panel_hm_snapshot_t *view,
+static inline bool panel_curve_inputs(const panel_hm_snapshot_t *view,
                                      const panel_room_control_input_t *room)
 {
     const panel_hm_reading_t *f = view->fields;
     return room->curve_auto && !room->curve_sync_pending && room->target.known && room->temperature.known &&
         view->mqtt_status == PANEL_HM_LIVE && view->curve_correction.known &&
         f[PANEL_HM_ZONE_SENSOR].known && f[PANEL_HM_ZONE_SENSOR].value == 0 &&
-        f[PANEL_HM_MODE].known && (f[PANEL_HM_MODE].value == 0 || f[PANEL_HM_MODE].value == 4) &&
-        f[PANEL_HM_POWER_STATE].known && f[PANEL_HM_POWER_STATE].value == 1 &&
+        f[PANEL_HM_MODE].known && f[PANEL_HM_POWER_STATE].known &&
         f[PANEL_HM_VALVE].known && f[PANEL_HM_VALVE].value == 0 &&
         f[PANEL_HM_DEFROST].known && !f[PANEL_HM_DEFROST].value &&
         (!view->error_known || !strcmp(view->error, "No error"));
+}
+
+static inline bool panel_curve_ready(const panel_hm_snapshot_t *view,
+                                     const panel_room_control_input_t *room)
+{
+    int mode = (int)view->fields[PANEL_HM_MODE].value;
+    return panel_curve_inputs(view, room) && (mode == 0 || mode == 4) &&
+        view->fields[PANEL_HM_POWER_STATE].value == 1;
+}
+
+static inline bool panel_room_too_warm(const panel_room_control_input_t *room)
+{
+    int target = (int)lroundf(room->target.value * 10);
+    return room->temperature.value > (target + room->cv_margin_tenths) / 10.0f;
+}
+
+static inline bool panel_room_cold(const panel_room_control_input_t *room)
+{
+    int target = (int)lroundf(room->target.value * 10);
+    return room->temperature.value <= (target - room->cv_margin_tenths) / 10.0f;
+}
+
+static inline bool panel_cv_off(const panel_hm_snapshot_t *view)
+{
+    const panel_hm_reading_t *f = view->fields;
+    return f[PANEL_HM_MODE].known && f[PANEL_HM_POWER_STATE].known &&
+        ((f[PANEL_HM_MODE].value == 0 && f[PANEL_HM_POWER_STATE].value == 0) ||
+         (f[PANEL_HM_MODE].value == 3 && f[PANEL_HM_POWER_STATE].value == 1));
 }
 
 /* The endpoints describe the unshifted water target. Clamp outdoors to
@@ -50,23 +77,57 @@ static inline int panel_curve_limit(const panel_hm_snapshot_t *view, const panel
     if (!room->flow_min.tenths) return -5;
     double water;
     if (!panel_curve_water(view, &water)) return 6;
+    // Bypass only the active limit. A warm room is not a floor-limited trial.
+    int target = (int)lroundf(room->target.value * 10);
+    if (room->temperature.value == (target + 2) / 10.0f) return -5;
     int shift = (int)ceil(room->flow_min.tenths / 10.0 - water - 1e-6);
     return shift < -5 ? -5 : shift > 5 ? 5 : shift;
 }
 
-/* The floor constrains the command, never the room hysteresis state. */
+static inline int panel_restart_offset(const panel_hm_snapshot_t *view,
+                                       const panel_room_control_input_t *room)
+{
+    int limit = panel_curve_limit(view, room);
+    return limit > room->saved_offset ? limit : room->saved_offset;
+}
+
+/* Every regular step starts at the reported correction, including
+ * when the learned floor or the room target changes by several degrees. */
+static inline int panel_curve_goal(const panel_room_control_input_t *room)
+{
+    if (room->temperature.value < room->target.value) return 5;
+    if (room->temperature.value > room->target.value) return -5;
+    return 0;
+}
+
 static inline int panel_curve_desired(const panel_hm_snapshot_t *view,
                                       const panel_room_control_input_t *room)
 {
+    int current = (int)view->curve_correction.value;
+    int goal = panel_curve_goal(room);
+    // No room demand means hold the reported shift, even if the floor changes.
+    if (goal == 0) return current;
     int limit = panel_curve_limit(view, room);
-    return limit > room->curve_stage ? limit : room->curve_stage;
+    if (limit > 5) return limit;
+    if (goal < limit) goal = limit;
+    return current + (goal > current) - (goal < current);
+}
+
+static inline bool panel_curve_step_allowed(const panel_hm_snapshot_t *view,
+                                            const panel_room_control_input_t *room, int value)
+{
+    return value >= -5 && value <= 5 && value != view->curve_correction.value &&
+        panel_curve_ready(view, room) && !panel_room_too_warm(room) &&
+        value == panel_curve_desired(view, room);
 }
 
 static inline bool panel_curve_allowed(const panel_hm_snapshot_t *view,
                                        const panel_room_control_input_t *room, int value)
 {
-    return panel_curve_ready(view, room) && value >= -5 && value <= 5 &&
-        value != view->curve_correction.value && value == panel_curve_desired(view, room);
+    if (!panel_cv_off(view)) return panel_curve_step_allowed(view, room, value);
+    // Only the controller can authorize a restore after its own confirmed stop.
+    return value >= -5 && value <= 5 && value != view->curve_correction.value &&
+        panel_curve_inputs(view, room) && panel_room_cold(room) && value == panel_restart_offset(view, room);
 }
 
 /* Use the exact panel target, independently of the rounded Panasonic setpoint. */

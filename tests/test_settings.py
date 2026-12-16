@@ -34,6 +34,7 @@ HARNESS = r'''
 #include <stdlib.h>
 static bool applied_dhw;
 static const char stop_topic[] = "heisha_panel/panasonic_heat_pump/powerful_stop_on";
+static const char offset_topic[] = "heisha_panel/panasonic_heat_pump/cv_offsets";
 static const char min_topic[] = "heisha_panel/panasonic_heat_pump/flow_min";
 static char published_stop;
 static bool capture_stop(const char *topic, const char *payload) {
@@ -74,6 +75,9 @@ int main(void) {
         }
         else if (!strncmp(command, "curve_auto ", 11)) ok = panel_settings_save_curve_auto(command[11] == '1');
         else if (!strncmp(command, "stop_on ", 8)) ok = panel_settings_save_powerful_enabled(true, command[8] == '1');
+        else if (!strncmp(command, "remember ", 9)) panel_offsets_remember(190, atoi(command + 9));
+        else if (!strncmp(command, "offsets ", 8))
+            panel_settings_sync_receive(offset_topic, command + 8, strlen(command + 8), false);
         else if (!strncmp(command, "learn_min ", 10)) {
             panel_room_control_input_t room;
             panel_room_control_input(&room);
@@ -126,6 +130,7 @@ int main(void) {
             cJSON_AddItemToArray(ids, cJSON_CreateString(sharing.ids[i]));
         panel_room_control_input_t room_input;
         panel_room_control_input(&room_input);
+        cJSON_AddNumberToObject(root, "saved_offset", room_input.saved_offset);
         cJSON_AddNumberToObject(root, "minimum", room_input.flow_min.tenths);
         cJSON_AddNumberToObject(root, "lowered", room_input.flow_min.lowered_at);
         cJSON_AddBoolToObject(root, "curve_auto", room_input.curve_auto);
@@ -193,6 +198,23 @@ class SettingsTest(unittest.TestCase):
         self.assertTrue(self.command(probe, "echo 1")["stop_on"])
         self.assertFalse(self.command(probe, "echo 0")["stop_on"])  # Later peer change.
         self.assertEqual(self.command(probe, "publish")["published_stop"], -1)
+
+    def test_cv_offset_persistence_and_pending_edits(self):
+        path = Path(str(self.path) + ".cvoffsets")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        for text in ("bad", "050,050,050,050,050,351,351,351,351,350",
+                     "049,050,050,050,050,351,351,351,351,351"):
+            path.write_text(f"heisha-settings-v1\ncv_offsets={text}\n")
+            self.assertEqual(self.command(self.probe(), "target 190")["saved_offset"], 0)
+        table = "050,050,050,050,050,190,190,351,351,351"
+        path.write_text(f"heisha-settings-v1\ncv_offsets={table}\n")
+        probe = self.probe()
+        self.assertEqual(self.command(probe)["saved_offset"], 2)
+        self.assertEqual(self.command(probe, "remember -2")["saved_offset"], -2)
+        self.assertEqual(self.command(probe, "offsets " + table)["saved_offset"], -2)
+        self.command(probe, "publish")
+        self.assertEqual(self.command(probe, "offsets " + table)["saved_offset"], 2)
+        self.assertEqual(self.command(probe, "offsets invalid")["saved_offset"], 2)
 
     def test_flow_min_pending_and_peer_updates(self):
         probe = self.probe()

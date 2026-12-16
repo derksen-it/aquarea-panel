@@ -176,7 +176,9 @@ bool panel_settings_curve_auto_load(char *value, size_t capacity) { return stora
 bool panel_settings_curve_auto_save(const char *value) { return storage_save(value, "curve_auto", ".curve"); }
 
 
+bool panel_settings_cv_offsets_load(char *value, size_t capacity) { return storage_load(value, capacity, "cv_offsets", ".cvoffsets"); }
 bool panel_settings_flow_min_load(char *value, size_t capacity) { return storage_load(value, capacity, "flow_min", ".flowmin"); }
+bool panel_settings_cv_offsets_save(const char *value) { return storage_save(value, "cv_offsets", ".cvoffsets"); }
 bool panel_settings_flow_min_save(const char *value) { return storage_save(value, "flow_min", ".flowmin"); }
 
 bool panel_settings_network_ready(void) { return true; }

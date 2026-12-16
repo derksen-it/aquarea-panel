@@ -354,7 +354,7 @@ the address field.
 
 When multiple panels control the same heat pump, connect them to **the same
 MQTT broker** and use the same HeishaMon prefix. The newest panel to join becomes
-**CV master**. Only that panel can switch space heating on or off manually
+**CV master**. Only that panel can switch space heating on or off
 and send automatic curve corrections. All other UI controls remain available on followers.
 The master shows both the details and settings icons in orange. On other
 panels both icons are white. When two or more panels are online, a small
@@ -399,10 +399,11 @@ and Bluetooth **Share** checkboxes. Panels share the settings below under
 | `room_sensor` | Room temperature topic or `None` |
 | `target_topic` | External room target topic or `None` |
 | `room_target` | Panel room target in °C, e.g. `20.5` |
-| `cv_margin` | Auto curve shift margin on either side of the room target in °C, 0.1–30.0, default `0.2`. Hidden from the panel UI. |
+| `cv_margin` | Auto stop and restart margin in °C, 0.1–30.0, default `0.2`. |
 | `powerful_start_on` | Automatic Powerful start, 1 for On or 0 for Off |
 | `powerful_stop_on` | Automatic Powerful stop, 1 for On or 0 for Off |
-| `curve_auto` | Automatic curve shift, 1 for On or 0 for Off |
+| `curve_auto` | Automatic curve shift and CV switching, 1 for On or 0 for Off |
+| `cv_offsets` | Saved restart shifts by room target, default 0 K. Ten comma-separated thresholds in tenths of a degree. |
 | `flow_min` | Learned minimum in tenths of °C and Unix time of the last decrease, separated by a comma. Default `0,0` means unlearned. |
 | `powerful_delta` | Powerful start threshold in °C, e.g. `1.0` |
 | `powerful_stop` | Powerful stop threshold in °C, e.g. `0.5` |
@@ -492,8 +493,8 @@ The master restores that topic if the broker has no valid retained value. After 
 arrives. The measured room temperature is never saved. Room control waits
 for a reading from the selected sensor and valid pump feedback.
 
-Changing the room target never switches space heating or pump power on or off.
-Use **CV → Curve shift → Auto** for room-based curve corrections with Zone 1
+Use **CV → Curve shift → Auto** for room-based curve corrections and automatic
+space heating stops and restarts with Zone 1
 water control and weather compensation. The panel leaves the Panasonic
 installer settings unchanged. With an internal thermostat the reported
 **Panasonic room target** remains visible and the panel leaves it unchanged.
@@ -525,7 +526,9 @@ reaches the target. You can adjust it from 0 to 30 °C in 0.1 °C steps.
 In Heat and Heat + Tank modes this applies to all three durations (30, 60 and
 90 minutes), including Powerful started on the Panasonic controller. The
 stop command leaves the pump and heating mode unchanged. If both thresholds
-apply, the panel keeps Powerful off.
+apply, the panel keeps Powerful off. If Powerful and space heating both need
+to stop, the panel requests Powerful Off first. It waits up to 15 seconds
+for confirmation and checks the room temperature again before stopping heating.
 
 Use the CV power button to turn space heating off or back on. Check the
 heating state after upgrading, especially if a previous version switched
@@ -609,36 +612,59 @@ Auto defaults to Off and is shared across panels. The master adjusts the heating
 is heating the house or waiting for the compressor to start in Heat or
 Heat + Tank mode. Corrections pause during tank heating and defrost.
 
-With a room target of 20 °C and the default margin of 0.2 °C, the panel
-requests the following corrections before applying the learned water minimum.
+The master waits five minutes before the first automatic step and at least
+five minutes between steps. Each step changes the reported shift by 1 K.
+While space heating is enabled, the master uses the following rules.
 
-| Room temperature | Requested correction |
+| Room temperature | Direction before applying the learned water minimum |
 | --- | --- |
-| 19.8 °C or lower | +5 K immediately |
-| Above 19.8 °C and below 20 °C | Increase by 1 K every five minutes up to +5 K |
-| 20 °C | Move 1 K toward zero on arrival, then every five minutes until zero |
-| Above 20 °C and below 20.2 °C | Decrease by 1 K every five minutes down to −5 K |
-| 20.2 °C or higher | −5 K immediately |
+| Below target | Increase toward +5 K |
+| At target | Hold the current shift |
+| Above target by up to and including the margin | Decrease toward −5 K |
+| Above target by more than the margin | Stop space heating without waiting for the next step |
 
-When the room warms to 20 °C with a +5 K shift, the shift drops to +4 K
-immediately. If the temperature stays there, the shift falls to +3 K after
-five minutes and reaches zero after twenty minutes. At 20.1 °C the steps
-continue through zero toward −5 K. Cooling down works in reverse.
-A reading that skips over the target also triggers the first step unless
-it reaches the opposite margin, which takes precedence.
-Timed steps require matching live pump feedback. A new master keeps the
-reported shift inside the margin and waits five minutes before stepping.
-The same rules apply day and night.
-The shared `cv_margin` sets both boundaries.
-Older saved room offset tables are ignored.
+With the default 0.2 °C margin and a 19 °C target, heating stays on at
+19.2 °C and stops above 19.2 °C. It restarts at 18.8 °C or below. In
+Heat + Tank mode the panel switches to Tank only during the pause. In Heat
+mode it switches pump power off.
+
+After the pump confirms the stop, the panel saves the last confirmed shift
+for that room target. Higher targets always have equal or higher saved shifts.
+Saving a shift adjusts only conflicting entries. All targets start at 0 K.
+
+Before restarting, the master restores the shift for the **current** target,
+raised if necessary to meet the learned water minimum within the +5 K limit.
+This one adjustment can exceed 1 K. The master waits for pump feedback before
+enabling heating. If you change the target while a shift is on its way,
+the panel waits for confirmation and checks the new target before restarting.
+If confirmation never arrives, heating stays off. Check the pump status
+before turning heating on manually. Regular steps resume after five minutes.
+
+Only the master that stopped heating can restart it in the same MQTT session.
+A manual CV override, a change in pump power or mode, disabling Auto, a panel
+restart, a disconnect or a master change cancels that permission. If heating
+remains off, turn it on manually. Saved shifts survive restarts.
+
+For example, if the room reaches its target with a shift of +3 K, the
+panel leaves it at +3 K for as long as the measured temperature equals
+the target. This hold also applies when the learned water minimum changes.
+Once the room temperature differs from the target, the panel can take
+one step if at least five minutes have passed since the previous step.
+The master uses live MQTT feedback and never sends catch-up steps.
+A new master waits five minutes before its first step. The same rules apply
+day and night.
 
 **Learned flow minimum** in **Heat pump details → Water temperatures** shows
 one minimum water target for all outdoor temperatures. It starts at `--`.
-With Auto on, the master learns this minimum day and night. It limits every
-correction. For example, with a 30 °C base water target and a 28 °C
-minimum, a request for −5 K becomes −2 K. The room correction remains −5 K
-until the room cools to the target, so the final shift can change as the
-outdoor temperature changes.
+With Auto on, the master learns this minimum day and night. For example,
+with a 30 °C base water target and a 28 °C minimum, the panel stops lowering
+the shift at −2 K. Only when the room is exactly 0.2 °C above target
+may the shift continue down to −5 K by 1 K every five minutes. The panel compares
+the unrounded reading and keeps the saved minimum. With the default margin
+and a 20 °C target, the minimum applies at 20.19 °C, the exception applies
+at 20.20 °C and heating stops at 20.21 °C. The stop margin takes priority.
+When the minimum applies again and the room is off target, the panel raises
+a shift below the minimum by 1 K every five minutes until it catches up.
 
 - When space heating changes to Idle below the room target, the panel checks
   whether the outlet is at least 1 °C above the reported water target.

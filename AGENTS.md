@@ -168,27 +168,42 @@ only if the user explicitly requests it.
 
 - Share `curve_auto` (default Off) through local preferences and retained
   MQTT. Wait for the two-second replay window. Only the master controls TOP27
-  automatically under weather-compensated water control with CV enabled.
+  automatically under weather-compensated water control.
   Require a valid room sensor and effective target, live MQTT, Heat or
   Heat + Tank, valve on CV, defrost Off and no known fault. Recheck at
   dispatch and require fresh matching MQTT feedback. Disable manual curve
   edits during Auto. Manual CV and tank switches remain independent.
 - Keep the hidden shared `cv_margin` (default 0.2 °C, range 0.1–30.0 °C)
   in integer tenths locally and decimal °C on `heisha_panel/<prefix>/cv_margin`.
-  Compare unrounded readings. At or beyond the margin request +5 K
-  immediately when cold or −5 K when hot. Inside the margin raise the
-  shift by 1 K every five minutes below target and lower it above target,
-  bounded to ±5 K. On reaching or crossing the target, take one immediate
-  step toward zero. At equality repeat toward zero every five minutes and
-  stop at zero. Repeated samples must not accelerate the steps. Require
-  matching live TOP27 MQTT feedback before stepping from an offset. Never
-  step from an unexecuted or timed-out correction. Retained replay
-  cannot confirm a command. On takeover adopt the reported correction
-  inside the margin and wait five minutes before the next timed step.
-  Start neutral after a target or sensor change inside the margin.
-  Keep the stage and timer in RAM only. Ignore old `curve_offsets` storage
-  and MQTT messages. No nighttime table, automatic CV switching or internal
-  thermostat writes.
+  Stop CV immediately strictly above target plus margin. Switch Heat + Tank
+  to Tank only or power off in Heat. Restart only at or below the current
+  target minus margin after this master confirms its own automatic stop.
+  Keep permission in RAM. Revoke on manual CV control, Auto off, MQTT session
+  or master change, or loss of the confirmed mode and power state.
+- The hidden shared preference `cv_offsets` stores restart shifts for 5.0–35.0 °C
+  room targets at 0.1 °C resolution, default 0 K throughout. Store in NVS
+  `cv_offsets` or desktop/Android `.cvoffsets` and retain on MQTT under
+  `heisha_panel/<prefix>/cv_offsets`. Encode ten ordered first targets for
+  −4 through +5 K as three-digit tenths separated by commas, 351 for never.
+  Save the last confirmed shift for the stop target on fresh stop confirmation.
+  Adjust conflicting entries so shifts never decrease with increasing targets.
+  Restore the current target's shift subject to the learned minimum before
+  restarting CV. Require live TOP27 confirmation. Only this restore may jump
+  multiple K. Restart the five-minute timer when CV resumes.
+  Revalidate queued restores against the current target at dispatch. A discarded
+  restore must not block a replacement with the same shift. After publication,
+  wait for live matching TOP27 even across target changes and timeouts, then
+  recompute the required shift before enabling CV.
+- Compare unrounded readings. Below target move toward +5 K, above target
+  toward −5 K. At equality hold the reported correction, including when
+  the learned floor changes. Keep learning active and reject queued shifts
+  at dispatch if the room has reached its target. Wait five minutes after
+  becoming eligible and at least five minutes between regular steps. Take one
+  1 K step from live TOP27 feedback, including after target crossings,
+  weather changes and changes to the learned minimum. Avoid catch-up steps.
+  Retained replay cannot confirm a command. Keep timing in RAM only.
+  Ignore old `curve_offsets` storage and MQTT messages. No nighttime table
+  or internal thermostat writes.
 - The hidden shared preference `flow_min` applies to every outdoor and room
   temperature with Auto on. Store and retain one CSV of water temperature in
   tenths of °C (50–800) and UTC Unix seconds of the last decrease (0 for none).
@@ -205,9 +220,12 @@ only if the user explicitly requests it.
   minimum does not count.
 - Interpolate TOP29–32 at TOP14 clamped to the outdoor endpoints. Round
   the required shift up to whole K and respect −5 to +5 K. Recheck at
-  dispatch. Apply the higher of the stage and the required minimum shift
-  without changing the stage. Recalculate on weather changes and after late
-  feedback. Cover timing and hysteresis in test_tank_control.py and retained
+  dispatch. Off target, move one step toward the higher of room goal and minimum
+  shift. Only at exactly 0.2 °C above the room target, bypass the learned minimum
+  without changing it or counting this time toward the three-hour trial.
+  Keep curve validation and the configured stop margin in effect.
+  Recalculate on weather changes and after late feedback.
+  Cover timing and direction changes in test_tank_control.py and retained
   state, master handover and commands in test_mqtt_service.py.
 - Keep round power buttons on the CV and TANK home and detail cards.
   Use the shared LVGL slide switch elsewhere. All power controls show
@@ -233,6 +251,8 @@ only if the user explicitly requests it.
   effective CV target minus the shared powerful_stop preference (default
   0.5 °C, adjustable in 0.1 °C steps). This includes manual and external starts. No target edit is
   required to stop. Stop takes priority when the thresholds overlap.
+  If both Powerful and CV need to stop, send Powerful Off first while Heat is
+  active. Recheck CV demand after confirmation or the 15-second timeout.
   Recheck before dispatch and require fresh Powerful_Mode_Time feedback.
   Test with test_panel_control.py and test_mqtt_service.py.
 
@@ -1148,7 +1168,7 @@ Confirmed in two full-data publications:
   Persist the local and selected MQTT targets separately. Never persist the
   measured room temperature or control history.
 - Only automatic curve shift and the independent Powerful rules use room
-  demand. Room readings and target changes never switch pump power or mode.
+  demand. Only Auto may switch CV based on the room margin.
   Do not build firmware, restart the user's app or send live pump commands unless
   requested. This feature has no physical-board or real-pump validation yet.
 
