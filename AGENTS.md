@@ -6,13 +6,29 @@ Panel coordination and preferences use `heisha_panel/<prefix>/`. Keep the
 HeishaMon prefix and external sensor topics independent of the product name.
 The Android application ID is `org.heisha.panel`.
 
+## Firmware build profiles
+
+Keep exactly one firmware build profile per board, `s3` for the ESP32-S3
+and `p4` for the ESP32-P4. Create an additional profile for either board
+only if the user explicitly requests it.
+
+## OTA hardware test — December 16, 2026
+
+- Both S3 and P4 revision 1.3 switched from ota_0 to ota_1, passed the
+  startup checks and reconnected to MQTT. Both still report version 0.2.0.
+  Verify slot and readiness after an update when the version is unchanged.
+- The first P4 image retained an incompatible 400 MHz clock setting.
+  It passed upload verification but the panel returned to ota_0. The clean
+  360 MHz build succeeded. Use `./build.sh p4` and
+  `./tools/upload.sh p4 <address>` for this board.
+
 ## P4 hardware test — December 15, 2026
 
 - The physical Waveshare ESP32-P4-WIFI6-Touch-LCD-4B had chip revision 1.3,
-  an ST7703 display and a GT911 touch controller. The separate build in
-  `build/p4-rev1/` used `CONFIG_ESP32P4_SELECTS_REV_LESS_V3=y` and
-  `CONFIG_ESP32P4_REV_MIN_100=y`. The default P4 build requires revision 3.0
-  or newer and is incompatible with this board.
+  an ST7703 display and a GT911 touch controller.
+  Keep `CONFIG_ESP32P4_SELECTS_REV_LESS_V3=y`, `CONFIG_ESP32P4_REV_MIN_100=y`
+  and `CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_360=y` in the hardware defaults.
+  ESP-IDF 6.1.1 rejects 400 MHz at startup on this chip.
 - USB flashing and boot succeeded. The serial log confirmed display and
   touch initialization. Wi-Fi worked and reconnected using saved settings
   after an application-only USB update and restart. ESP-Hosted reported a
@@ -505,7 +521,7 @@ context in future sessions; later user instructions take precedence.
 - The intended product works independently with its own MQTT broker. Homey can
   supplement it and is not required for control.
 - Before flashing, identify the actual chip revision, display variant, serial
-  port, and existing configuration. The current profile selects P4 rev >=3.0.
+  port, and existing configuration. The P4 profile requires revision 1.x and ST7703.
   Do not flash, erase, write eFuses, or replace C6 firmware without an instruction
   to do so.
 - Clearly distinguish compilation results, desktop tests, and physical board tests.

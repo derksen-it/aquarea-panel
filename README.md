@@ -32,14 +32,13 @@ Both profiles compile successfully on macOS.
 
 - **S3** — We tested the display, touchscreen, Wi-Fi, HeishaMon readings over
   HTTP and OTA firmware updates on the physical board.
-- **P4** — We tested display and touchscreen initialization, Wi-Fi and USB
-  firmware updates on the physical board.
+- **P4** — We tested display and touchscreen initialization, Wi-Fi, USB
+  and OTA firmware updates on the revision 1.3 board.
 
 Use the profile that matches your board. The firmware files are not interchangeable.
-The default P4 preset requires chip revision **3.0 or newer** and the **ST7703**
-display controller. Check both before flashing. The P4 profile does not
-support the JD9365DA display variant. We used a custom build for the
-revision **1.3** board we tested.
+The `p4` profile targets chip revision **1.x** at **360 MHz** with the
+**ST7703** display controller. Check both before flashing. Revision 3.x
+and the JD9365DA display variant are unsupported.
 
 ## Room sensors used for testing
 
@@ -176,10 +175,14 @@ Your firmware is here:
 
 | Profile | Application firmware |
 | --- | --- |
-| P4 | `build/p4/heisha_panel.bin` |
+| P4 revision 1.x | `build/p4/heisha_panel.bin` |
 | S3 | `build/s3/heisha_panel_s3.bin` |
 
-For later builds, you can also use `./build.sh p4` or `./build.sh s3` directly.
+If the P4 build reports an incompatible revision or clock, move
+`targets/p4/sdkconfig` outside the project as a backup. Run `./build.sh p4`
+again to generate a fresh configuration at 360 MHz.
+
+For later builds, use `./build.sh p4` or `./build.sh s3`.
 Running `./build.sh` without an argument builds the desktop version.
 
 In a new terminal, activate ESP-IDF again before using `idf.py` or `menuconfig`:
@@ -765,8 +768,8 @@ After the first USB installation with Wi-Fi configured:
 1. Find `Update page: http://.../` in the device logs.
 2. Open that address in a browser on the same local network.
 3. Wait until the page says it is ready.
-4. Select the application for your board (`build/p4/heisha_panel.bin` or
-   `build/s3/heisha_panel_s3.bin`) and click **Install update**.
+4. Select the application from the matching build directory and click
+   **Install update**. For P4, choose `build/p4/heisha_panel.bin`.
 5. Keep the panel powered until it restarts, then reopen the page to check its version.
 
 The update page has no password. Use it on a trusted local network. Upload only

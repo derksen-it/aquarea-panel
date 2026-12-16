@@ -20,3 +20,12 @@ include($ENV{IDF_PATH}/tools/cmake/project.cmake)
 add_compile_options(-Wno-format)
 set(PROJECT_VER "0.2.0")
 project(heisha_panel)
+
+# An existing sdkconfig overrides hardware defaults. Reject stale clock and
+# revision selections before they can produce an unbootable application.
+if(NOT CONFIG_ESP32P4_SELECTS_REV_LESS_V3 OR NOT CONFIG_ESP32P4_REV_MIN_100
+   OR NOT CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_360)
+    message(FATAL_ERROR
+        "The P4 profile requires revision 1.x at 360 MHz. "
+        "Move ${SDKCONFIG} aside and run ./build.sh p4 again.")
+endif()
