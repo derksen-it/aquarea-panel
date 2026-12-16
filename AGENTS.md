@@ -45,6 +45,18 @@ The Android application ID is `org.heisha.panel`.
 
 ## SwitchBot Meter Plus — December 14, 2026
 
+- The December 16 P4 Bluetooth fix switched ota_1 to ota_0 and passed startup
+  checks with Wi-Fi and MQTT connected. The original C6 advertised BLE and
+  HCI over SDIO but reported firmware 0 and no RPC version. Its controller
+  was already running and ignored FeatureControl (387). For that combination
+  bind NimBLE directly with bring_up_controller=false. Keep normal controller
+  setup for versioned firmware. USB logs confirmed a direct SwitchBot Meter
+  Plus reading at -72 dBm without flashing the C6.
+- December 16 S3 USB test: active scanning for 25 ms per 100 ms yielded
+  one valid Meter Plus reading in about 95 seconds. An 80 ms window yielded
+  six in the next 95 seconds. Use the wider window on both targets and keep
+  the 60-second expiry and two-second fragment limit. This short comparison
+  does not establish long-term reliability or P4 reception with the new window.
 - Use NimBLE discovery on S3 and P4. P4 uses ESP-Hosted 3.0.10 and checks
   the C6 BLE and HCI-over-SDIO flags after Wi-Fi initialization. Its NimBLE
   central role supplies the ACL handler required by the hosted adapter.

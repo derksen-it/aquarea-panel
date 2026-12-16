@@ -19,7 +19,12 @@ static int report(struct ble_gap_event *event, void *arg)
     (void)arg;
     if (event->type == BLE_GAP_EVENT_DISC) {
         const struct ble_gap_disc_desc *disc = &event->disc;
-        panel_switchbot_report(disc->addr.val, disc->rssi, disc->data, disc->length_data, panel_now_ms());
+        static unsigned logged;
+        if (panel_switchbot_report(disc->addr.val, disc->rssi, disc->data, disc->length_data, panel_now_ms())
+            && logged < 5) {
+            ++logged;
+            ESP_LOGI(TAG, "SwitchBot Meter Plus reading %u received over BLE (RSSI %d dBm)", logged, disc->rssi);
+        }
     }
     return 0;
 }
@@ -44,6 +49,12 @@ static void scanner(void *arg)
         goto done;
     }
     esp_hosted_bt_host_stack_cfg_t bt = ESP_HOSTED_BT_HOST_STACK_CONFIG_DEFAULT();
+    // Legacy C6 firmware exposes HCI at boot and ignores the BT init RPC.
+    if (!eh_host_mcu_transport_get_fw_version() &&
+        !eh_host_mcu_transport_peer_advertised_rpc_version()) {
+        bt.bring_up_controller = false;
+        ESP_LOGI(TAG, "Using legacy C6 HCI over SDIO without controller RPC");
+    }
     if (esp_hosted_bt_host_stack_setup(&bt) != ESP_OK) {
         ESP_LOGW(TAG, "C6 Bluetooth controller unavailable");
         goto done;
@@ -57,9 +68,9 @@ static void scanner(void *arg)
         goto done;
     }
     nimble_port_freertos_init(host_task);
-    // Active scanning also receives scan responses. Allow repeated packets
-    // for unchanged temperatures. Leave most radio time available for Wi-Fi.
-    struct ble_gap_disc_params params = {.itvl = 160, .window = 40, .passive = 0, .filter_duplicates = 0};
+    // Meter Plus may need a scan response. Listen for 80 ms per 100 ms
+    // interval and accept repeated reports even for unchanged readings.
+    struct ble_gap_disc_params params = {.itvl = 160, .window = 128, .passive = 0, .filter_duplicates = 0};
     for (;;) {
         if (ble_hs_synced() && !ble_gap_disc_active()) {
             uint8_t type;
