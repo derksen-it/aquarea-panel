@@ -171,7 +171,7 @@ static void wifi_event(void *arg, esp_event_base_t base, int32_t id, void *data)
             esp_sntp_config_t config = ESP_NETIF_SNTP_DEFAULT_CONFIG("pool.ntp.org");
             config.sync_cb = synchronized_time;
             sntp_started = esp_netif_sntp_init(&config) == ESP_OK;
-            if (!sntp_started) ESP_LOGW(TAG, "Cannot start network time, curve learning disabled");
+            if (!sntp_started) ESP_LOGW(TAG, "Cannot start network time, flow minimum decreases disabled");
         }
         ip_event_got_ip_t *event = data;
         char ip[16];

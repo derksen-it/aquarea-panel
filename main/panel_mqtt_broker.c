@@ -71,9 +71,46 @@ void panel_mqtt_received(const char *client, const char *topic, const void *data
     }
 }
 
+/* Output only. Never feed the retained reading back into sensor discovery.
+ * The broker worker owns this cache and refreshes it on every takeover. */
+static void publish_room_temperature(void)
+{
+    static uint64_t generation, retry_after;
+    static bool sent;
+    static char last[16];
+    panel_master_snapshot_t owner;
+    panel_master_snapshot(&owner);
+    if (!owner.master) return;
+    if (generation != owner.generation) {
+        generation = owner.generation;
+        sent = false;
+        retry_after = 0;
+    }
+    uint64_t now = panel_now_ms();
+    if (now < retry_after) return;
+    panel_room_control_input_t room;
+    panel_room_control_input(&room);
+    // Let retained sensor selection arrive before publishing the local fallback.
+    if (room.curve_sync_pending) return;
+    char value[sizeof(last)] = "";
+    if (room.temperature.known)
+        snprintf(value, sizeof(value), "%.1f", (double)room.temperature.value);
+    if (sent && !strcmp(last, value)) return;
+
+    char prefix[PANEL_HEISHAMON_PREFIX_MAX + 1], topic[PANEL_HEISHAMON_PREFIX_MAX + 48];
+    if (!panel_heishamon_prefix(prefix, sizeof(prefix))) return;
+    snprintf(topic, sizeof(topic), "heisha_panel/%s/room_temperature", prefix);
+    // An empty retained publication clears a previous master's stale value.
+    if (panel_master_can_heat() && panel_mqtt_publish_target(topic, value)) {
+        strcpy(last, value);
+        sent = true;
+    } else retry_after = now + 5000;
+}
+
 void panel_mqtt_broker_tick(void)
 {
     panel_settings_sync_tick(panel_master_can_heat(), panel_mqtt_publish_target);
+    publish_room_temperature();
     panel_room_meter_publish(panel_now_ms(), panel_mqtt_publish);
     panel_control_broker_tick();
 }

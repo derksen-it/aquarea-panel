@@ -436,8 +436,12 @@ int main(int argc, char **argv)
     assert(find_text(screen, "-5 K") && find_text(screen, "Weather curve"));
     assert(find_text(screen, "Legacy data"));
     assert(find_text(screen, "Installation settings"));
-    assert(find_text(screen, "Learned curve offsets"));
-    assert(find_text(screen, "16.0 °C") && find_text(screen, "22.0 °C") && find_text(screen, "0 K"));
+    assert(!find_text(screen, "Learned curve offsets"));
+    assert(find_text(screen, "Learned flow minimum"));
+    panel_flow_min_restore((panel_flow_min_t){274, 0});
+    refresh();
+    assert(find_text(screen, "27.4 °C"));
+    panel_flow_min_restore((panel_flow_min_t){0});
     assert(find_text(screen, "Zone 1 sensor"));
     if (installer_host) {
         assert(panel_settings_save_host(installer_host));

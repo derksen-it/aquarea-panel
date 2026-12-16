@@ -32,10 +32,10 @@ static uint64_t powerful_edit;
 static int powerful_mode, correction;
 static bool reject_curve;
 static bool curve_auto;
-static uint64_t curve_reset;
+static int stage;
 void panel_room_control_input(panel_room_control_input_t *input) {
     *input = (panel_room_control_input_t){
-        .curve_reset = curve_reset, .curve_auto = curve_auto, .powerful_edit = powerful_edit, .powerful_stop_tenths = 5, .powerful_stop_enabled = true,
+        .curve_stage = stage, .curve_auto = curve_auto, .powerful_edit = powerful_edit, .powerful_stop_tenths = 5, .powerful_stop_enabled = true,
         .temperature = {.known = true, .value = measured},
         .target = {.known = true, .value = 20.5f}
     };
@@ -43,8 +43,8 @@ void panel_room_control_input(panel_room_control_input_t *input) {
 static int reported_power = 1;
 static bool defrost, reject_switch, cancel_during_check;
 bool panel_control_validate_curve_shift(const panel_hm_snapshot_t *view, int value) {
-    assert(view->curve_correction.known && value >= -5 && value <= 5);
-    return !reject_curve;
+    assert(value >= -5 && value <= 5);
+    return view->curve_correction.known && !reject_curve;
 }
 bool panel_control_validate_cv_switch(const panel_hm_snapshot_t *view) {
     assert(view->mqtt_status == PANEL_HM_LIVE);
@@ -193,16 +193,17 @@ int main(int argc, char **argv) {
     sensor = 2;
     assert(!panel_master_queue_cv(expected_command, "19", now_ms+15000, session));
     assert(!panel_master_queue_cv(expected_command, "23.5", now_ms+15000, session));
-    assert(panel_master_queue_cv(expected_command, "23", now_ms+15000, session));
-    sensor = 0;
-    panel_master_tick("fixture", 1883); assert(sends == 3);
+    assert(!panel_master_queue_cv(expected_command, "23", now_ms+15000, session));
+    sensor = 0; reported_mode = 4;
+    curve_auto = true;
+    stage = 5; expected_payload = "5";
+    assert(panel_master_queue_cv(expected_command, "5", now_ms+15000, session));
     sensor = 2;
-    assert(panel_master_queue_cv(expected_command, "23", now_ms+15000, session));
-    measured = 20.5f;
     panel_master_tick("fixture", 1883); assert(sends == 3);
-    expected_payload = "19";
-    assert(panel_master_queue_cv(expected_command, "19", now_ms+15000, session));
+    sensor = 0;
+    assert(panel_master_queue_cv(expected_command, "5", now_ms+15000, session));
     panel_master_tick("fixture", 1883); assert(sends == 4);
+    curve_auto = false; stage = 0;
     expected_command = "pump/commands/SetPowerfulMode"; expected_payload = "3";
     assert(!panel_master_queue_cv(expected_command, "3", now_ms+15000, session));
     measured = 19; powerful_edit = 1;
@@ -224,7 +225,7 @@ int main(int argc, char **argv) {
     assert(panel_master_queue_cv(expected_command, "0", now_ms+15000, session));
     measured = 19.99f;
     panel_master_tick("fixture", 1883); assert(sends == 5);
-    measured = 20;
+    measured = 20.5f; stage = 0; expected_payload = "0";
     assert(panel_master_queue_cv(expected_command, "0", now_ms+15000, session));
     panel_master_tick("fixture", 1883); assert(sends == 6);
     expected_command = "pump/commands/SetZ1HeatRequestTemperature";
@@ -234,20 +235,22 @@ int main(int argc, char **argv) {
     assert(!panel_master_queue_cv(expected_command, "-0", now_ms+15000, session));
     assert(!panel_master_queue_cv(expected_command, "1", now_ms+15000, session));
     assert(panel_master_queue_cv(expected_command, "0", now_ms+15000, session));
-    ++curve_reset; measured = 20.01f;
+    stage = 5; measured = 20.01f;
     panel_master_tick("fixture", 1883); assert(sends == 6);
-    measured = 20;
+    measured = 20.5f; stage = 0; expected_payload = "0";
     assert(panel_master_queue_cv(expected_command, "0", now_ms+15000, session));
     panel_master_tick("fixture", 1883); assert(sends == 7);
-    measured = 21; reported_mode = 3; expected_payload = "-2";
-    assert(panel_master_queue_cv(expected_command, "-2", now_ms+15000, session));
+    measured = 21; stage = -5; reported_mode = 3; expected_payload = "-5";
+    assert(!panel_master_queue_cv(expected_command, "-5", now_ms+15000, session));
+    reported_mode = 4;
+    assert(panel_master_queue_cv(expected_command, "-5", now_ms+15000, session));
     curve_auto = false;
     panel_master_tick("fixture", 1883); assert(sends == 7);
     curve_auto = true;
-    assert(panel_master_queue_cv(expected_command, "-2", now_ms+15000, session));
+    assert(panel_master_queue_cv(expected_command, "-5", now_ms+15000, session));
     panel_master_tick("fixture", 1883); assert(sends == 8);
-    // Dispatch must consult the controller even when the value equals the saved offset.
-    reported_mode = 4; measured = 20; correction = -1; expected_payload = "0";
+    // Dispatch must consult the controller before sending a neutral shift.
+    reported_mode = 4; measured = 20.5f; stage = 0; correction = -1; expected_payload = "0";
     assert(panel_master_queue_cv(expected_command, "0", now_ms+15000, session));
     reject_curve = true;
     panel_master_tick("fixture", 1883); assert(sends == 8);

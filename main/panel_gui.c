@@ -22,9 +22,7 @@
 static int32_t screen_size;
 static bool compact;
 static lv_obj_t *settings_overlay, *details_overlay, *details_status;
-static lv_obj_t *detail_values[18];
-#define OFFSET_ROWS 13
-static lv_obj_t *offset_names[OFFSET_ROWS], *offset_values[OFFSET_ROWS];
+static lv_obj_t *detail_values[19];
 static void refresh(lv_timer_t *timer);
 static const char *zone_sensor_name(const panel_hm_snapshot_t *state);
 static lv_timer_t *refresh_timer;
@@ -1565,11 +1563,12 @@ static void open_details(lv_event_t *event)
         "Return temperature", "Delta T (flow - return)", "Water pressure", "Controller sensor",
         "Heating control", "Curve correction", "Power source", "Electrical power", "Thermal power",
         "Zone 1 sensor", "Flow temperature", "Water target", "Pump tank target", "Tank reheat delta",
+        "Learned flow minimum",
     };
     label(content, "Counters", 22, 18, body_font(), WATER);
     label(content, "Installation settings", 22, 704, body_font(), WATER);
     label(content, "Water temperatures", 22, 902, body_font(), WATER);
-    for (int i = 0; i < 18; ++i) {
+    for (int i = 0; i < 19; ++i) {
         int y;
         if (i >= 14) y = 944 + (i - 14) * 52;
         else if (i < 4) y = 56 + i * 52;
@@ -1584,17 +1583,6 @@ static void open_details(lv_event_t *event)
         lv_obj_set_width(detail_values[i], px(i == 13 ? 340 : 270));
         lv_obj_set_style_text_align(detail_values[i], LV_TEXT_ALIGN_RIGHT, 0);
         box(content, 22, y + 40, 610, 1, BORDER, 0);
-    }
-    label(content, "Learned curve offsets", 22, 1168, body_font(), WATER);
-    for (int i = 0; i < OFFSET_ROWS; ++i) {
-        int col = i / 7, x = 22 + col * 320, y = 1220 + (i % 7) * 55;
-        char text[24];
-        snprintf(text, sizeof(text), "%d.%d °C", 16 + i / 2, i % 2 * 5);
-        offset_names[i] = label(content, text, x, y, body_font(), MUTED);
-        offset_values[i] = label(content, "", x + 172, y, body_font(), TEXT);
-        lv_obj_set_width(offset_values[i], px(116));
-        lv_obj_set_style_text_align(offset_values[i], LV_TEXT_ALIGN_RIGHT, 0);
-        box(content, x, y + 40, 288, 1, BORDER, 0);
     }
     refresh(NULL);
 }
@@ -1720,19 +1708,12 @@ static void refresh_details(const panel_hm_snapshot_t *state)
     set_text(detail_values[16], text);
     format_reading(text, sizeof(text), state->fields[PANEL_HM_TANK_DELTA], " K", 0);
     set_text(detail_values[17], text);
-    panel_curve_table_t table;
-    panel_curve_snapshot(&table);
     panel_room_control_input_t room;
     panel_room_control_input(&room);
-    int target = room.target.known ? (int)lroundf(room.target.value * 10) : 0;
-    for (int i = 0; i < OFFSET_ROWS; ++i) {
-        int row = 160 + i * 5;
-        int offset = panel_curve_lookup(&table, row);
-        snprintf(text, sizeof(text), offset > 0 ? "+%d K" : "%d K", offset);
-        set_text(offset_values[i], text);
-        lv_obj_set_style_text_color(offset_names[i], lv_color_hex(row == target ? HEAT : MUTED), 0);
-        lv_obj_set_style_text_color(offset_values[i], lv_color_hex(row == target ? HEAT : TEXT), 0);
-    }
+    if (room.flow_min.tenths)
+        snprintf(text, sizeof(text), "%d.%d °C", room.flow_min.tenths / 10, room.flow_min.tenths % 10);
+    else strcpy(text, "--");
+    set_text(detail_values[18], text);
 }
 
 static const char *operating_status(const panel_hm_snapshot_t *state, bool tank, bool known)

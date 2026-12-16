@@ -258,74 +258,20 @@ class ControlTest(unittest.TestCase):
         self.room_temperature("20")
         self.wait(lambda state: state["inputs_known"])
 
-    def automatic_mode(self, mode):
-        message = self.messages.get(timeout=3)
-        self.assertEqual((message.topic, message.payload, message.qos, message.retain),
-                         ("panel_test/commands/SetOperationMode", str(mode).encode(), 0, False))
-        self.feedback("Operating_Mode_State", str(mode))
-        self.wait(lambda state: not state["busy"] and "Confirmed" in state["message"])
-
     def assert_no_commands(self):
         time.sleep(.15)
         self.assertTrue(self.messages.empty())
 
-    def test_thermostat_guards_and_reversal_before_confirmation(self):
-        self.feedback("Z1_Sensor_Settings", "2")
-        self.feedback("Defrosting_State", "0")
-        self.command("restore 205")
-        self.command("room sensors/test_room/temperature")
-        self.room_temperature("20.4")
-        self.assert_no_commands()  # TOP27 still contains a curve shift.
-        for sensor in ("1", "3", "bad"):
-            self.feedback("Z1_Sensor_Settings", sensor)
-            self.feedback("Z1_Heat_Request_Temp", "19")
-            self.assert_no_commands()
-        self.command("master 0")
-        self.feedback("Z1_Sensor_Settings", "2")
-        self.assert_no_commands()
-        self.feedback("Operating_Mode_State", "3")
-        self.command("master 1")
-        self.assert_no_commands()
-        self.feedback("Heatpump_State", "0")
-        self.feedback("Operating_Mode_State", "0")
-        self.assert_no_commands()
-        self.feedback("Defrosting_State", "1")
-        self.feedback("Heatpump_State", "1")
-        self.assert_no_commands()
-        self.feedback("Error", "H72")
-        self.feedback("Defrosting_State", "0")
-        self.assert_no_commands()
-        self.feedback("Error", "No error")
-        topic = "panel_test/commands/SetZ1HeatRequestTemperature"
-        first = self.messages.get(timeout=3)
-        self.assertEqual((first.topic, first.payload), (topic, b"23"))
-        self.room_temperature("20.5")
-        second = self.messages.get(timeout=3)
-        self.assertEqual((second.topic, second.payload), (topic, b"19"))
-        self.feedback("Z1_Heat_Request_Temp", "23")
-        self.assertTrue(self.command()["busy"])
+    def test_no_automatic_thermostat_setpoints(self):
+        self.enable_room_control()
         self.feedback("Z1_Heat_Request_Temp", "19")
-        self.wait(lambda state: "Confirmed" in state["message"] and not state["busy"])
+        for sensor in ("2", "1", "3", "bad"):
+            self.feedback("Z1_Sensor_Settings", sensor)
+            for value in ("19.5", "20", "20.5"):
+                self.room_temperature(value)
+                self.assert_no_commands()
         self.assertFalse(self.command("curve 1")["ok"])
         self.assertFalse(self.command("request 8 25")["ok"])
-        self.command("target 210")
-        self.assertEqual(self.messages.get(timeout=3).payload, b"23")
-        self.feedback("Z1_Heat_Request_Temp", "23")
-        self.wait(lambda state: not state["busy"])
-        self.command("target 285")
-        self.assert_no_commands()  # 31 exceeds the upper bound.
-        self.command("target 110")
-        self.assert_no_commands()  # 9 is below the lower bound.
-        self.command("target 120")
-        self.assertEqual(self.messages.get(timeout=3).payload, b"10")
-        self.feedback("Z1_Heat_Request_Temp", "10")
-        self.wait(lambda state: not state["busy"])
-        self.command("target 280")
-        self.assertEqual(self.messages.get(timeout=3).payload, b"30")
-        self.assert_no_commands()
-        self.feedback("Z1_Heat_Request_Temp", "30")
-        self.confirm_powerful()
-        self.assert_no_commands()
 
     def confirm_powerful(self):
         message = self.messages.get(timeout=3)
@@ -440,23 +386,16 @@ class ControlTest(unittest.TestCase):
         self.confirm_powerful()
         self.assert_no_commands()
 
-    def test_automatic_room_comparison_and_target_edits(self):
+    def test_room_inputs_never_switch_cv(self):
         self.enable_room_control()
-        self.assert_no_commands()  # Equality keeps Heat + Tank.
-        for temperature in ("20.1", "20.19"):
-            self.room_temperature(temperature)
-            self.assert_no_commands()
-        self.room_temperature("20.2")
-        self.automatic_mode(3)
-        for temperature in ("21", "20.1", "20", "19.9", "19.81"):
-            self.room_temperature(temperature)
-            self.assert_no_commands()
-        self.room_temperature("19.8")
-        self.automatic_mode(4)
+        for mode in ("4", "3", "0"):
+            self.feedback("Operating_Mode_State", mode)
+            for value in ("20.2", "19.8", "20"):
+                self.room_temperature(value)
+                self.assert_no_commands()
         self.command("target 195")
-        self.automatic_mode(3)
+        self.assert_no_commands()
         self.command("target 205")
-        self.automatic_mode(4)
         self.assert_no_commands()
 
     def test_automatic_mqtt_target_and_invalid_inputs(self):
@@ -466,11 +405,11 @@ class ControlTest(unittest.TestCase):
         self.room_temperature("21")
         self.assert_no_commands()  # No fallback to the saved target with a listen topic selected.
         self.client.publish("sensors/test_room/target_temperature", "20.8", qos=1).wait_for_publish(3)
-        self.automatic_mode(3)
+        self.assert_no_commands()
         self.client.publish("sensors/test_room/target_temperature", "21.1", qos=1).wait_for_publish(3)
         self.assert_no_commands()
         self.client.publish("sensors/test_room/target_temperature", "21.2", qos=1).wait_for_publish(3)
-        self.automatic_mode(4)
+        self.assert_no_commands()
         self.client.publish("sensors/test_room/target_temperature", "bad", qos=1).wait_for_publish(3)
         self.room_temperature("30")
         self.assertFalse(self.command()["inputs_known"])
@@ -479,41 +418,6 @@ class ControlTest(unittest.TestCase):
         self.client.publish("sensors/test_room/target_temperature", "20", qos=1).wait_for_publish(3)
         self.wait(lambda state: not state["inputs_known"])
         self.assert_no_commands()
-
-    def test_room_change_waits_for_the_previous_command(self):
-        self.enable_room_control()
-        self.room_temperature("21")
-        message = self.messages.get(timeout=3)
-        self.assertEqual(message.payload, b"3")
-        self.room_temperature("19")
-        self.assert_no_commands()  # Do not send an opposite request while one is unconfirmed.
-        self.feedback("Operating_Mode_State", "3")
-        self.automatic_mode(4)
-        self.assert_no_commands()
-
-    def test_automatic_guards_and_no_retry_on_timeout(self):
-        self.enable_room_control()
-        for topic, value, restored in (("Heatpump_State", "0", "1"),
-                                      ("Defrosting_State", "1", "0"),
-                                      ("Error", "H72", "No error"),
-                                      ("Operating_Mode_State", "1", "4")):
-            self.feedback(topic, value)
-            self.room_temperature("21")
-            self.assert_no_commands()
-            self.room_temperature("20")
-            self.feedback(topic, restored)
-        self.room_temperature("21")
-        message = self.messages.get(timeout=3)
-        self.assertEqual(message.payload, b"3")
-        self.wait(lambda state: not state["busy"] and "No fresh confirmation" in state["message"], timeout=17)
-        for temperature in ("21", "22", "23"):
-            self.room_temperature(temperature)
-            self.assert_no_commands()
-        self.room_temperature("19")  # Cross below (already Heat + Tank), then above again.
-        self.wait(lambda state: state["inputs_known"])
-        time.sleep(.15)
-        self.room_temperature("21")
-        self.automatic_mode(3)
 
     def test_curve_burst_accumulates_and_sends_only_final_followup(self):
         self.assertTrue(self.command("curve 1")["ok"])

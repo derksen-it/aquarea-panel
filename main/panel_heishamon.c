@@ -18,9 +18,11 @@ static struct { bool configured, enabled, pending, synced; } prevention;
 static int shared_target_tenths;
 static bool shared_target_received;
 static int powerful_threshold = PANEL_POWERFUL_THRESHOLD_DEFAULT;
-static bool curve_auto, curve_dirty, curve_sync_pending;
-static panel_curve_table_t offsets = PANEL_CURVE_ZERO;
-static uint64_t curve_reset;
+static bool curve_auto, curve_sync_pending;
+static int curve_stage, curve_direction, curve_last_step, curve_arrival_from;
+static uint64_t heating_reset, stable_reset;
+static panel_flow_min_t flow_min;
+static bool flow_min_dirty;
 static bool powerful_start_enabled = true, powerful_stop_enabled = true;
 static int cv_margin = PANEL_CV_MARGIN_DEFAULT;
 static int powerful_stop = PANEL_POWERFUL_STOP_DEFAULT;
@@ -32,6 +34,7 @@ static struct {
     panel_hm_reading_t fields[PANEL_HM_FIELD_COUNT];
     panel_hm_counter_reading_t counters[PANEL_HM_COUNTER_COUNT];
     bool offline, unavailable, extra_seen, legacy_seen, error_known, power_epoch_known;
+    bool compressor_replay, zone_request_replay;
     uint64_t power_epoch_ms;
     uint64_t error_ms;
     bool mqtt_received, mqtt_offline, mqtt_unavailable, http_received, http_failed;
@@ -80,6 +83,10 @@ static const panel_hm_definition_t definitions[PANEL_HM_PARAMETER_COUNT] = {
     [PANEL_HM_QUIET] = {"main/Quiet_Mode_Level", "TOP18", 0, 3, true},
     [PANEL_HM_POWERFUL] = {"main/Powerful_Mode_Time", "TOP17", 0, 3, true},
     [PANEL_HM_TANK_DELTA] = {"main/DHW_Heat_Delta", "TOP22", -12, -2, true},
+    [PANEL_HM_CURVE_HOT] = {"main/Z1_Heat_Curve_Target_High_Temp", "TOP29", 5, 80, true},
+    [PANEL_HM_CURVE_COOL] = {"main/Z1_Heat_Curve_Target_Low_Temp", "TOP30", 5, 80, true},
+    [PANEL_HM_CURVE_WARM_OUT] = {"main/Z1_Heat_Curve_Outside_High_Temp", "TOP31", -60, 65, true},
+    [PANEL_HM_CURVE_COLD_OUT] = {"main/Z1_Heat_Curve_Outside_Low_Temp", "TOP32", -60, 65, true},
     [PANEL_HM_FIELD_COUNT + 0] = {"main/Operations_Hours", "TOP11", 0, 0, true},
     [PANEL_HM_FIELD_COUNT + 1] = {"main/Operations_Counter", "TOP12", 0, 0, true},
     [PANEL_HM_FIELD_COUNT + 2] = {"main/Room_Heater_Operations_Hours", "TOP90", 0, 0, true},
@@ -170,49 +177,58 @@ void panel_room_set_powerful_enabled(bool start, bool stop)
     pthread_mutex_unlock(&mutex);
 }
 
-void panel_curve_wait_for_sync(bool waiting)
+void panel_flow_min_restore(panel_flow_min_t value)
 {
     pthread_mutex_lock(&mutex);
-    curve_sync_pending = waiting;
+    if (flow_min.tenths != value.tenths) ++stable_reset;
+    flow_min = value;
+    flow_min_dirty = false;
     pthread_mutex_unlock(&mutex);
 }
 
-void panel_curve_snapshot(panel_curve_table_t *table)
+bool panel_flow_min_take_update(panel_flow_min_t *value)
 {
     pthread_mutex_lock(&mutex);
-    *table = offsets;
-    pthread_mutex_unlock(&mutex);
-}
-
-void panel_curve_restore(const panel_curve_table_t *table)
-{
-    pthread_mutex_lock(&mutex);
-    offsets = *table;
-    curve_dirty = false;
-    pthread_mutex_unlock(&mutex);
-}
-
-bool panel_curve_take_update(panel_curve_table_t *table)
-{
-    pthread_mutex_lock(&mutex);
-    bool changed = curve_dirty;
-    if (changed) *table = offsets;
-    curve_dirty = false;
+    bool changed = flow_min_dirty;
+    *value = flow_min;
+    flow_min_dirty = false;
     pthread_mutex_unlock(&mutex);
     return changed;
 }
 
-void panel_curve_learn(int target, int offset)
+bool panel_flow_min_learn(panel_flow_min_t previous, panel_flow_min_t value)
 {
     pthread_mutex_lock(&mutex);
-    if (panel_curve_update(&offsets, target, offset)) curve_dirty = true;
+    bool current = flow_min.tenths == previous.tenths && flow_min.lowered_at == previous.lowered_at;
+    if (current) {
+        flow_min = value;
+        flow_min_dirty = true;
+    }
+    pthread_mutex_unlock(&mutex);
+    return current;
+}
+
+static void reset_curve_stage(void)
+{
+    curve_stage = curve_direction = curve_last_step = curve_arrival_from = 0;
+}
+
+void panel_curve_wait_for_sync(bool waiting)
+{
+    pthread_mutex_lock(&mutex);
+    curve_sync_pending = waiting;
+    if (waiting) reset_curve_stage();
     pthread_mutex_unlock(&mutex);
 }
 
 void panel_room_set_curve_auto(bool enabled)
 {
     pthread_mutex_lock(&mutex);
-    if (enabled != curve_auto) ++curve_reset;
+    if (enabled != curve_auto) {
+        reset_curve_stage();
+        ++heating_reset;
+        ++room_control_revision;
+    }
     curve_auto = enabled;
     pthread_mutex_unlock(&mutex);
 }
@@ -220,6 +236,10 @@ void panel_room_set_curve_auto(bool enabled)
 void panel_room_set_cv_margin(int tenths)
 {
     pthread_mutex_lock(&mutex);
+    if (cv_margin != tenths) {
+        reset_curve_stage();
+        ++room_control_revision;
+    }
     cv_margin = tenths;
     pthread_mutex_unlock(&mutex);
 }
@@ -259,7 +279,8 @@ static void expire_meters(uint64_t now)
         panel_room_meter_id(room_model.selected)) {
         room_model.temperature.known = false;
         powerful_edit = 0;
-        ++curve_reset;
+        reset_curve_stage();
+        ++stable_reset;
     }
 }
 
@@ -272,9 +293,59 @@ static bool exceeds_powerful_threshold(panel_hm_reading_t target)
     return room_model.temperature.value < boundary / 10.0f;
 }
 
+/* Record target crossings even when several samples arrive between ticks. */
+static void update_curve_stage(void)
+{
+    panel_hm_reading_t target = *target_model.selected ? target_model.temperature : local_room_target;
+    if (!curve_auto || curve_sync_pending || !room_model.temperature.known || !target.known) {
+        reset_curve_stage();
+        return;
+    }
+    int t = (int)lroundf(target.value * 10);
+    float measured = room_model.temperature.value;
+    float low = (t - cv_margin) / 10.0f, high = (t + cv_margin) / 10.0f;
+    int direction = measured < target.value ? 1 : measured > target.value ? -1 :
+                    curve_stage > 0 ? -1 : curve_stage < 0 ? 1 : 0;
+    if (measured <= low || measured >= high) {
+        curve_stage = 5 * direction;
+        curve_last_step = curve_arrival_from = 0;
+    } else if (direction != curve_direction && curve_direction && direction * curve_stage < 0 &&
+               direction != curve_last_step) {
+        // Reaching or crossing the target releases one step immediately.
+        // Oscillation around the target cannot repeat it before the timer.
+        curve_arrival_from = curve_stage;
+        curve_stage += direction;
+        curve_last_step = direction;
+    }
+    curve_direction = direction;
+}
+
+bool panel_room_curve_set_stage(panel_room_control_input_t *input, int stage, bool takeover)
+{
+    pthread_mutex_lock(&mutex);
+    expire_meters(panel_now_ms());
+    update_curve_stage();
+    bool valid = stage >= -5 && stage <= 5 && curve_auto && !curve_sync_pending &&
+        room_control_revision == input->configuration_revision && room_model.temperature.known &&
+        room_model.temperature.value == input->temperature.value &&
+        curve_stage == input->curve_stage && curve_direction == input->curve_direction &&
+        curve_arrival_from == input->curve_arrival_from;
+    if (valid) {
+        if (takeover) curve_direction = 0;
+        if (takeover || stage != curve_stage) curve_last_step = takeover ? 0 : stage - curve_stage;
+        input->curve_arrival_from = curve_arrival_from = 0;
+        input->curve_stage = curve_stage = stage;
+        update_curve_stage();
+        input->curve_direction = curve_direction;
+    }
+    pthread_mutex_unlock(&mutex);
+    return valid;
+}
+
 static void target_changed(panel_hm_reading_t target, bool live_edit)
 {
     expire_meters(panel_now_ms());
+    reset_curve_stage();
     ++room_control_revision;
     powerful_edit = powerful_start_enabled && live_edit && exceeds_powerful_threshold(target) ? room_control_revision : 0;
 }
@@ -310,6 +381,7 @@ static bool external_select(panel_room_snapshot_t *source, const char *topic, bo
         if (target) target_pending = false;
         powerful_edit = 0;
         ++room_control_revision;
+        reset_curve_stage();
         strcpy(source->selected, topic);
         memset(&source->temperature, 0, sizeof(source->temperature));
         for (size_t i = 0; i < source->count; ++i)
@@ -419,9 +491,10 @@ static bool external_receive_locked(panel_room_snapshot_t *source, const char *t
         if (target && (source->temperature.known != valid ||
             (valid && source->temperature.value != value)))
             target_changed(reading, source->temperature.known && !replay);
-        if (!target && (!valid || !source->temperature.known || value > source->temperature.value))
-            ++curve_reset;
+        if (!target && (!valid || !source->temperature.known || value < source->temperature.value))
+            ++stable_reset;
         source->temperature = reading;
+        update_curve_stage();
         if (target && valid) shared_target_tenths = (int)lroundf(value * 10);
         if (!target && powerful_edit &&
             !exceeds_powerful_threshold(*target_model.selected ? target_model.temperature : local_room_target))
@@ -593,8 +666,11 @@ void panel_target_restore_local(int tenths, bool known)
     known &= tenths >= 50 && tenths <= 350;
     pthread_mutex_lock(&mutex);
     panel_hm_reading_t restored = {.known = known, .value = known ? tenths / 10.0f : 0};
-    if (restored.known != local_room_target.known || restored.value != local_room_target.value)
+    if (!*target_model.selected &&
+        (restored.known != local_room_target.known || restored.value != local_room_target.value)) {
         ++room_control_revision;
+        reset_curve_stage();
+    }
     powerful_edit = 0;
     local_room_target = restored;
     pthread_mutex_unlock(&mutex);
@@ -612,9 +688,13 @@ void panel_room_control_input(panel_room_control_input_t *input)
     input->cv_margin_tenths = cv_margin;
     input->curve_auto = curve_auto;
     input->curve_sync_pending = curve_sync_pending;
-    input->curve_reset = curve_reset;
-    input->learned_offset = input->target.known ?
-        panel_curve_lookup(&offsets, (int)lroundf(input->target.value * 10)) : 0;
+    input->flow_min = flow_min;
+    input->heating_reset = heating_reset;
+    input->stable_reset = stable_reset;
+    update_curve_stage();
+    input->curve_stage = curve_stage;
+    input->curve_arrival_from = curve_arrival_from;
+    input->curve_direction = curve_direction;
     input->powerful_stop_enabled = powerful_stop_enabled;
     pthread_mutex_unlock(&mutex);
 }
@@ -799,8 +879,10 @@ static bool receive_locked(const char *name, const void *payload, size_t length,
         if ((field == PANEL_HM_ZONE_REQUEST && (!known || !reading->known || reading->value != value)) ||
             (field == PANEL_HM_POWER_STATE && (!known || (value == 0 && reading->value != 0))) ||
             (field == PANEL_HM_MODE && (!known || (value != reading->value && value != 0 && value != 4))) ||
-            ((field == PANEL_HM_VALVE || field == PANEL_HM_DEFROST) && (!known || value == 1)))
-            ++curve_reset;
+            ((field == PANEL_HM_VALVE || field == PANEL_HM_DEFROST) && (!known || value == 1))) {
+            ++heating_reset;
+        }
+        if (field == PANEL_HM_COMPRESSOR && (!known || value == 0)) ++stable_reset;
         if ((field == PANEL_HM_MODE || field == PANEL_HM_VALVE) && known && reading->known && reading->value != value) {
             model.power_epoch_ms = now_ms;
             model.power_epoch_known = true;
@@ -858,8 +940,12 @@ bool panel_heishamon_receive_mqtt(const char *topic, const void *payload, size_t
     bool handled = external_receive_locked(&room_model, topic, payload, length, now_ms, false, replay);
     handled |= external_receive_locked(&target_model, topic, payload, length, now_ms, true, replay);
     size_t prefix_length = strlen(prefix);
-    if (!strncmp(topic, prefix, prefix_length) && topic[prefix_length] == '/')
-        handled = receive_locked(topic + prefix_length + 1, payload, length, now_ms, false);
+    if (!strncmp(topic, prefix, prefix_length) && topic[prefix_length] == '/') {
+        const char *name = topic + prefix_length + 1;
+        handled = receive_locked(name, payload, length, now_ms, false);
+        if (!strcmp(name, definitions[PANEL_HM_COMPRESSOR].topic)) model.compressor_replay = replay;
+        if (!strcmp(name, definitions[PANEL_HM_ZONE_REQUEST].topic)) model.zone_request_replay = replay;
+    }
     pthread_mutex_unlock(&mutex);
     return handled;
 }
@@ -973,6 +1059,9 @@ void panel_heishamon_snapshot(uint64_t now_ms, panel_hm_snapshot_t *snapshot)
     snapshot->mqtt_status = model.mqtt_unavailable ? PANEL_HM_UNAVAILABLE :
         model.mqtt_offline ? PANEL_HM_OFFLINE : !model.mqtt_received ? PANEL_HM_WAITING :
         fresh(now_ms, model.mqtt_ms) ? PANEL_HM_LIVE : PANEL_HM_STALE;
+    snapshot->compressor_live = !model.compressor_replay &&
+        model.tracking[PANEL_HM_COMPRESSOR].source == SOURCE_MQTT &&
+        fresh(now_ms, model.fields[PANEL_HM_COMPRESSOR].updated_ms);
     snapshot->http_status = model.http_failed ? PANEL_HM_UNAVAILABLE :
         !model.http_received ? PANEL_HM_WAITING : fresh(now_ms, model.http_ms) ? PANEL_HM_LIVE : PANEL_HM_STALE;
     // Derive model availability from readings that survived transport invalidation.
@@ -1076,6 +1165,7 @@ uint64_t panel_heishamon_mqtt_revision(panel_hm_field_t field, int expected, boo
     if ((unsigned)field >= PANEL_HM_FIELD_COUNT) return 0;
     pthread_mutex_lock(&mutex);
     uint64_t result = model.tracking[field].source == SOURCE_MQTT ? model.tracking[field].revision : 0;
+    if (field == PANEL_HM_ZONE_REQUEST && model.zone_request_replay) result = 0;
     *matches = model.fields[field].known && model.fields[field].value == expected;
     pthread_mutex_unlock(&mutex);
     return result;

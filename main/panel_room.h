@@ -4,8 +4,6 @@
 #include <math.h>
 #include <string.h>
 
-/* Zone 1 uses the same wire command for curve shift, water and room targets.
- * Only the internal thermostat may receive an automatic room setpoint. */
 static inline bool panel_internal_thermostat(const panel_hm_snapshot_t *view)
 {
     return view->fields[PANEL_HM_ZONE_SENSOR].known && view->fields[PANEL_HM_ZONE_SENSOR].value == 2;
@@ -16,23 +14,6 @@ static inline bool panel_room_setpoint_valid(int value)
     return value >= 10 && value <= 30;
 }
 
-/* Zero means no permitted request. Compare before rounding, including equality
- * on the no-demand side. Re-evaluate this at dispatch after any network wait. */
-static inline int panel_room_setpoint(const panel_hm_snapshot_t *view, const panel_room_control_input_t *room)
-{
-    const panel_hm_reading_t *f = view->fields;
-    if (!panel_internal_thermostat(view) || view->mqtt_status != PANEL_HM_LIVE ||
-        !room->temperature.known || !room->target.known ||
-        !f[PANEL_HM_ZONE_REQUEST].known || !panel_room_setpoint_valid((int)f[PANEL_HM_ZONE_REQUEST].value) ||
-        !f[PANEL_HM_POWER_STATE].known || f[PANEL_HM_POWER_STATE].value != 1 ||
-        !f[PANEL_HM_MODE].known || (f[PANEL_HM_MODE].value != 0 && f[PANEL_HM_MODE].value != 4) ||
-        !f[PANEL_HM_DEFROST].known || f[PANEL_HM_DEFROST].value != 0 ||
-        (view->error_known && strcmp(view->error, "No error"))) return 0;
-    int offset = room->temperature.value < room->target.value ? 2 : -2;
-    int target = (int)ceilf(room->target.value) + offset;
-    return panel_room_setpoint_valid(target) ? target : 0;
-}
-
 static inline bool panel_curve_ready(const panel_hm_snapshot_t *view,
                                      const panel_room_control_input_t *room)
 {
@@ -40,38 +21,52 @@ static inline bool panel_curve_ready(const panel_hm_snapshot_t *view,
     return room->curve_auto && !room->curve_sync_pending && room->target.known && room->temperature.known &&
         view->mqtt_status == PANEL_HM_LIVE && view->curve_correction.known &&
         f[PANEL_HM_ZONE_SENSOR].known && f[PANEL_HM_ZONE_SENSOR].value == 0 &&
-        f[PANEL_HM_MODE].known && (f[PANEL_HM_MODE].value == 0 ||
-            f[PANEL_HM_MODE].value == 3 || f[PANEL_HM_MODE].value == 4) &&
-        f[PANEL_HM_POWER_STATE].known && f[PANEL_HM_DEFROST].known && !f[PANEL_HM_DEFROST].value &&
+        f[PANEL_HM_MODE].known && (f[PANEL_HM_MODE].value == 0 || f[PANEL_HM_MODE].value == 4) &&
+        f[PANEL_HM_POWER_STATE].known && f[PANEL_HM_POWER_STATE].value == 1 &&
+        f[PANEL_HM_VALVE].known && f[PANEL_HM_VALVE].value == 0 &&
+        f[PANEL_HM_DEFROST].known && !f[PANEL_HM_DEFROST].value &&
         (!view->error_known || !strcmp(view->error, "No error"));
 }
 
-static inline bool panel_curve_cv_enabled(const panel_hm_snapshot_t *view)
+/* The endpoints describe the unshifted water target. Clamp outdoors to
+ * the configured interval, then round the required whole-K shift upwards. */
+static inline bool panel_curve_water(const panel_hm_snapshot_t *view, double *water)
 {
     const panel_hm_reading_t *f = view->fields;
-    return f[PANEL_HM_POWER_STATE].value == 1 && f[PANEL_HM_MODE].value != 3 &&
-        f[PANEL_HM_VALVE].known && f[PANEL_HM_VALVE].value == 0 &&
-        f[PANEL_HM_COMPRESSOR].known;
+    if (!f[PANEL_HM_OUTDOOR_TEMP].known || !f[PANEL_HM_CURVE_HOT].known ||
+        !f[PANEL_HM_CURVE_COOL].known || !f[PANEL_HM_CURVE_WARM_OUT].known ||
+        !f[PANEL_HM_CURVE_COLD_OUT].known) return false;
+    double cold = f[PANEL_HM_CURVE_COLD_OUT].value, warm = f[PANEL_HM_CURVE_WARM_OUT].value;
+    double hot = f[PANEL_HM_CURVE_HOT].value, cool = f[PANEL_HM_CURVE_COOL].value;
+    if (warm <= cold || hot < cool) return false;
+    double outside = fmin(warm, fmax(cold, f[PANEL_HM_OUTDOOR_TEMP].value));
+    *water = cool + (hot - cool) * (warm - outside) / (warm - cold);
+    return true;
 }
 
-static inline bool panel_curve_step_allowed(const panel_hm_snapshot_t *view,
-                                            const panel_room_control_input_t *room, int value)
+/* 6 blocks automatic writes until the curve is known again. */
+static inline int panel_curve_limit(const panel_hm_snapshot_t *view, const panel_room_control_input_t *room)
 {
-    int current = (int)view->curve_correction.value;
-    if (value == current + 1)
-        return room->temperature.value < room->target.value && panel_curve_cv_enabled(view);
-    return value == current - 1 && room->temperature.value > room->target.value &&
-        (view->fields[PANEL_HM_MODE].value == 3 || view->fields[PANEL_HM_POWER_STATE].value == 0);
+    if (!room->flow_min.tenths) return -5;
+    double water;
+    if (!panel_curve_water(view, &water)) return 6;
+    int shift = (int)ceil(room->flow_min.tenths / 10.0 - water - 1e-6);
+    return shift < -5 ? -5 : shift > 5 ? 5 : shift;
 }
 
-/* Revalidate the correction on the master connection. The scheduler alone
- * decides when a learning step is due. */
+/* The floor constrains the command, never the room hysteresis state. */
+static inline int panel_curve_desired(const panel_hm_snapshot_t *view,
+                                      const panel_room_control_input_t *room)
+{
+    int limit = panel_curve_limit(view, room);
+    return limit > room->curve_stage ? limit : room->curve_stage;
+}
+
 static inline bool panel_curve_allowed(const panel_hm_snapshot_t *view,
                                        const panel_room_control_input_t *room, int value)
 {
-    if (!panel_curve_ready(view, room) || value < -5 || value > 5) return false;
-    if (value == view->curve_correction.value) return false;
-    return value == room->learned_offset || panel_curve_step_allowed(view, room, value);
+    return panel_curve_ready(view, room) && value >= -5 && value <= 5 &&
+        value != view->curve_correction.value && value == panel_curve_desired(view, room);
 }
 
 /* Use the exact panel target, independently of the rounded Panasonic setpoint. */
@@ -86,6 +81,15 @@ static inline bool panel_powerful_at_stop(const panel_room_control_input_t *room
 static inline bool panel_powerful_ready(const panel_hm_snapshot_t *view, bool stop)
 {
     const panel_hm_reading_t *f = view->fields;
+    // Keep the installation checks for automatic starts independent of
+    // curve control. Stopping an existing Powerful run needs no zone sensor.
+    if (!stop) {
+        if (!f[PANEL_HM_ZONE_SENSOR].known) return false;
+        if (panel_internal_thermostat(view)) {
+            if (!f[PANEL_HM_ZONE_REQUEST].known ||
+                !panel_room_setpoint_valid((int)f[PANEL_HM_ZONE_REQUEST].value)) return false;
+        } else if (f[PANEL_HM_ZONE_SENSOR].value != 0) return false;
+    }
     return view->mqtt_status == PANEL_HM_LIVE &&
         f[PANEL_HM_POWER_STATE].known && f[PANEL_HM_POWER_STATE].value == 1 &&
         f[PANEL_HM_MODE].known && (f[PANEL_HM_MODE].value == 0 || f[PANEL_HM_MODE].value == 4) &&

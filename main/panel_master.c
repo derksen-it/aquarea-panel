@@ -34,7 +34,7 @@ static bool initialized, first_claim = true, lease_started, pending, pending_tan
 static char pending_topic[160], pending_payload[4];
 static int pending_mode, pending_power, pending_zone_target, pending_sensor;
 static bool pending_power_known, pending_zone, pending_switch;
-static uint64_t pending_configuration, pending_reset;
+static uint64_t pending_configuration;
 static uint64_t command_generation;
 static uint64_t last_owner_ms, next_announce_ms, attempt_deadline, retry_at;
 static uint64_t pending_deadline, pending_session, pending_powerful_edit;
@@ -179,13 +179,6 @@ void panel_master_cancel_cv(void)
     pthread_mutex_unlock(&mutex);
 }
 
-static bool zone_target_current(const panel_hm_snapshot_t *model, int target,
-                                const panel_room_control_input_t *room)
-{
-    if (panel_room_setpoint_valid(target)) return panel_room_setpoint(model, room) == target;
-    return panel_curve_allowed(model, room, target);
-}
-
 static bool powerful_current(const panel_hm_snapshot_t *model, bool stop, uint64_t *edit)
 {
     panel_room_control_input_t room;
@@ -219,15 +212,17 @@ bool panel_master_queue_cv(const char *topic, const char *payload,
     snprintf(expected, sizeof(expected), "%s/commands/SetPowerfulMode", prefix);
     bool powerful = !strcmp(topic, expected);
     int target = 0;
-    if (zone && payload[0] >= '0' && payload[0] <= '5' && !payload[1]) {
-        target = payload[0] - '0';
-    } else if (zone && payload[0] == '-' && payload[1] >= '1' && payload[1] <= '5' && !payload[2]) {
-        target = -(payload[1] - '0');
-    } else if (zone || tank) {
+    if (zone) {
+        if (payload[0] >= '0' && payload[0] <= '5' && !payload[1])
+            target = payload[0] - '0';
+        else if (payload[0] == '-' && payload[1] >= '1' && payload[1] <= '5' && !payload[2])
+            target = -(payload[1] - '0');
+        else return false;
+    } else if (tank) {
         if (strlen(payload) != 2 || payload[0] < '0' || payload[0] > '9' ||
             payload[1] < '0' || payload[1] > '9') return false;
         target = (payload[0] - '0') * 10 + payload[1] - '0';
-        if (zone ? !panel_room_setpoint_valid(target) : (target < 40 || target > 75)) return false;
+        if (target < 40 || target > 75) return false;
     } else if (powerful) {
         if (strcmp(payload, "3") && strcmp(payload, "0")) return false;
     } else if (mode) {
@@ -238,7 +233,7 @@ bool panel_master_queue_cv(const char *topic, const char *payload,
     panel_room_control_input_t input;
     if (zone) {
         panel_room_control_input(&input);
-        if (!zone_target_current(&model, target, &input)) return false;
+        if (!panel_curve_allowed(&model, &input, target)) return false;
     }
     uint64_t edit = 0;
     bool stop = powerful && payload[0] == '0';
@@ -256,10 +251,7 @@ bool panel_master_queue_cv(const char *topic, const char *payload,
         pending_switch = mode || power;
         pending_powerful_edit = edit;
         pending_powerful_stop = stop;
-        if (zone) {
-            pending_configuration = input.configuration_revision;
-            pending_reset = input.curve_reset;
-        }
+        if (zone) pending_configuration = input.configuration_revision;
         pending_zone = zone;
         pending_zone_target = target;
         pending_sensor = zone_sensor(&model);
@@ -327,7 +319,7 @@ void panel_master_tick(const char *host, int port)
     uint64_t edit = pending_powerful_edit;
     bool stop = pending_powerful_stop;
     bool sends_zone = pending_zone;
-    uint64_t configuration = pending_configuration, reset = pending_reset;
+    uint64_t configuration = pending_configuration;
     int zone_target = pending_zone_target, source_sensor = pending_sensor;
     bool source_power_known = pending_power_known;
     int source_power = pending_power;
@@ -349,13 +341,11 @@ void panel_master_tick(const char *host, int port)
             model.fields[PANEL_HM_MODE].known && model.fields[PANEL_HM_MODE].value == source_mode &&
             (sends_tank ? panel_tank_write_allowed(&model) : zone_sensor(&model) == source_sensor) &&
             (!sends_zone || (input.configuration_revision == configuration &&
-                (panel_room_setpoint_valid(zone_target) || input.curve_reset == reset) &&
-                zone_target_current(&model, zone_target, &input))) &&
+                panel_curve_allowed(&model, &input, zone_target))) &&
             ((!edit && !stop) || powerful_current(&model, stop, &edit)) &&
             (!source_power_known || (model.fields[PANEL_HM_POWER_STATE].known && model.fields[PANEL_HM_POWER_STATE].value == source_power)) &&
             (!sends_switch || panel_control_validate_cv_switch(&model));
-        if (sends_zone && !panel_room_setpoint_valid(zone_target) &&
-            !panel_control_validate_curve_shift(&model, zone_target)) return;
+        if (sends_zone && !panel_control_validate_curve_shift(&model, zone_target)) return;
         if (!valid) return;
         /* The control check may wait for the broker worker. Check cancellation
          * and ownership after it, without holding the master lock across I/O. */

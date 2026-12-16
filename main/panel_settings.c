@@ -99,7 +99,7 @@ bool panel_settings_normalize_host(const char *input, char *output, size_t capac
 
 /* The broker connection itself must always remain a local preference. */
 enum preference { HOST, SENSOR, TARGET_TOPIC, ROOM_TARGET, POWERFUL, POWERFUL_STOP,
-                  POWERFUL_START_ON, POWERFUL_STOP_ON, CURVE_AUTO, CURVE_OFFSETS, CV_MARGIN, PREF_COUNT };
+                  POWERFUL_START_ON, POWERFUL_STOP_ON, CURVE_AUTO, CV_MARGIN, FLOW_MIN, PREF_COUNT };
 
 static bool threshold_valid(enum preference key, int tenths)
 {
@@ -123,7 +123,7 @@ static int load_threshold(enum preference key, bool (*load)(char *, size_t), int
 
 static const char *const keys[PREF_COUNT] = {
     "heishamon", "room_sensor", "target_topic", "room_target", "powerful_delta", "powerful_stop",
-    "powerful_start_on", "powerful_stop_on", "curve_auto", "curve_offsets", "cv_margin"
+    "powerful_start_on", "powerful_stop_on", "curve_auto", "cv_margin", "flow_min"
 };
 static pthread_mutex_t sync_mutex = PTHREAD_MUTEX_INITIALIZER;
 static char sync_root[PANEL_HEISHAMON_PREFIX_MAX + 20];
@@ -145,11 +145,27 @@ static bool store_preference(enum preference key, const char *value)
     case POWERFUL: return panel_settings_powerful_save(value);
     case POWERFUL_STOP: return panel_settings_powerful_stop_save(value);
     case POWERFUL_START_ON: return panel_settings_powerful_start_on_save(value);
-    case CURVE_OFFSETS: return panel_settings_curve_offsets_save(value);
+    case FLOW_MIN: return panel_settings_flow_min_save(value);
     case CURVE_AUTO: return panel_settings_curve_auto_save(value);
     case POWERFUL_STOP_ON: return panel_settings_powerful_stop_on_save(value);
     default: return false;
     }
+}
+
+/* Store the UTC cooldown with the floor so a master change cannot lose it. */
+static bool decode_flow_min(const char *text, panel_flow_min_t *out)
+{
+    size_t n = strspn(text, "0123456789");
+    if (!n || n > 3 || (n > 1 && *text == '0') || text[n] != ',') return false;
+    int tenths = atoi(text);
+    if (tenths && (tenths < 50 || tenths > 800)) return false;
+    const char *stamp = text + n + 1;
+    n = strspn(stamp, "0123456789");
+    if (!n || n > 10 || stamp[n] || (n > 1 && *stamp == '0')) return false;
+    int64_t lowered = strtoll(stamp, NULL, 10);
+    if (lowered && (!tenths || lowered < 1704067200)) return false;
+    *out = (panel_flow_min_t){tenths, lowered};
+    return true;
 }
 
 /* Called with sync_mutex held. Incoming updates never enqueue a local edit. */
@@ -183,9 +199,9 @@ static void apply_preference(enum preference key, const char *value, bool local,
         if (local) panel_target_local(atoi(value));
         else panel_target_receive_local(atoi(value), replay);
         break;
-    case CURVE_OFFSETS: {
-        panel_curve_table_t table;
-        if (panel_curve_decode(value, &table)) panel_curve_restore(&table);
+    case FLOW_MIN: {
+        panel_flow_min_t floor;
+        if (decode_flow_min(value, &floor)) panel_flow_min_restore(floor);
         break;
     }
     case CV_MARGIN: panel_room_set_cv_margin(atoi(value)); break;
@@ -277,9 +293,9 @@ void panel_settings_sync_begin(void)
 /* Wire temperatures are decimal Celsius with at most one fractional digit. */
 static bool normalize_preference(enum preference key, const char *text, char *out)
 {
-    if (key == CURVE_OFFSETS) {
-        panel_curve_table_t table;
-        if (!panel_curve_decode(text, &table)) return false;
+    if (key == FLOW_MIN) {
+        panel_flow_min_t floor;
+        if (!decode_flow_min(text, &floor)) return false;
         strcpy(out, text);
         return true;
     }
@@ -308,15 +324,14 @@ static bool normalize_preference(enum preference key, const char *text, char *ou
     return true;
 }
 
-/* Move a confirmed night correction to the same worker and retained
- * publication paths as other preferences. Caller holds sync_mutex. */
-static void collect_curve_offsets(void)
+static void collect_flow_min(void)
 {
-    panel_curve_table_t table;
-    if (!panel_curve_take_update(&table)) return;
-    struct preference_state *pref = &prefs[CURVE_OFFSETS];
-    panel_curve_encode(&table, pref->value);
-    pref->dirty = pref->pending = true;
+    panel_flow_min_t floor;
+    if (panel_flow_min_take_update(&floor)) {
+        struct preference_state *minimum = &prefs[FLOW_MIN];
+        snprintf(minimum->value, sizeof(minimum->value), "%d,%lld", floor.tenths, (long long)floor.lowered_at);
+        minimum->dirty = minimum->pending = true;
+    }
 }
 
 void panel_settings_sync_receive(const char *topic, const void *payload, size_t length, bool replay)
@@ -331,7 +346,7 @@ void panel_settings_sync_receive(const char *topic, const void *payload, size_t 
         text[length] = 0;
         if (!normalize_preference(i, text, normalized)) return;
         pthread_mutex_lock(&sync_mutex);
-        if (i == CURVE_OFFSETS) collect_curve_offsets();
+        if (i == FLOW_MIN) collect_flow_min();
         /* A delayed live echo can arrive between a second edit and its
          * publication. Only a successful send may clear a pending edit. */
         if (!prefs[i].pending && (!replay || !prefs[i].received))
@@ -356,7 +371,7 @@ void panel_settings_sync_tick(bool master, bool (*publish)(const char *, const c
     }
     if (now < retry_after) return;
     pthread_mutex_lock(&sync_mutex);
-    collect_curve_offsets();
+    collect_flow_min();
     for (unsigned i = 0; i < PREF_COUNT; ++i) {
         struct preference_state *pref = &prefs[i];
         if (!pref->pending && (!master || now < seed_after || pref->received)) continue;
@@ -454,10 +469,11 @@ void panel_settings_init(void)
     bool stop_on = !panel_settings_powerful_stop_on_load(flag, sizeof(flag)) || strcmp(flag, "0") != 0;
     bool curve_auto = panel_settings_curve_auto_load(flag, sizeof(flag)) && !strcmp(flag, "1");
     panel_room_set_curve_auto(curve_auto);
-    panel_curve_table_t table = PANEL_CURVE_ZERO;
-    char encoded[PANEL_CURVE_SIZE];
-    if (panel_settings_curve_offsets_load(encoded, sizeof(encoded))) panel_curve_decode(encoded, &table);
-    panel_curve_restore(&table);
+    panel_flow_min_t minimum = {0};
+    char floor_text[16];
+    if (!panel_settings_flow_min_load(floor_text, sizeof(floor_text)) || !decode_flow_min(floor_text, &minimum))
+        strcpy(floor_text, "0,0");
+    panel_flow_min_restore(minimum);
     panel_room_set_powerful_enabled(start_on, stop_on);
     panel_room_set_powerful_stop(stop);
     panel_room_set_powerful_threshold(threshold);
@@ -566,7 +582,7 @@ void panel_settings_init(void)
     snprintf(prefs[POWERFUL_STOP].value, sizeof(prefs[POWERFUL_STOP].value), "%d", stop);
     snprintf(prefs[CV_MARGIN].value, sizeof(prefs[CV_MARGIN].value), "%d", margin);
     prefs[CV_MARGIN].dirty = !saved_margin;
-    panel_curve_encode(&table, prefs[CURVE_OFFSETS].value);
+    strcpy(prefs[FLOW_MIN].value, floor_text);
     strcpy(prefs[CURVE_AUTO].value, curve_auto ? "1" : "0");
     strcpy(prefs[POWERFUL_START_ON].value, start_on ? "1" : "0");
     strcpy(prefs[POWERFUL_STOP_ON].value, stop_on ? "1" : "0");

@@ -76,8 +76,9 @@ bool panel_settings_powerful_stop_on_save(const char *value) { return storage_sa
 bool panel_settings_curve_auto_load(char *value, size_t capacity) { return storage_load(value, capacity, "curve_auto"); }
 bool panel_settings_curve_auto_save(const char *value) { return storage_save(value, "curve_auto"); }
 
-bool panel_settings_curve_offsets_load(char *value, size_t capacity) { return storage_load(value, capacity, "curve_offsets"); }
-bool panel_settings_curve_offsets_save(const char *value) { return storage_save(value, "curve_offsets"); }
+
+bool panel_settings_flow_min_load(char *value, size_t capacity) { return storage_load(value, capacity, "flow_min"); }
+bool panel_settings_flow_min_save(const char *value) { return storage_save(value, "flow_min"); }
 
 bool panel_settings_network_ready(void) { return panel_wifi_state() == PANEL_WIFI_CONNECTED; }
 

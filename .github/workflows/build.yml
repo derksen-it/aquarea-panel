@@ -1,4 +1,4 @@
-name: Build panels, test, install Android and update S3
+name: Build panels, test, install Android and update S3 and P4
 
 on:
   push:
@@ -86,8 +86,12 @@ jobs:
     timeout-minutes: 45
     strategy:
       fail-fast: false
-      matrix:
-        target: [p4, s3]
+      matrix: &panels
+        include:
+          - target: s3
+            firmware: heisha_panel_s3.bin
+          - target: p4
+            firmware: heisha_panel.bin
     steps:
       - uses: actions/checkout@v4
         with:
@@ -96,26 +100,30 @@ jobs:
       - name: Build firmware
         run: ./build.sh ${{ matrix.target }}
 
-      - name: Save S3 firmware for OTA
-        if: matrix.target == 's3' && needs.desktop.result == 'success'
+      - name: Save ${{ matrix.target }} firmware for OTA
+        if: needs.desktop.result == 'success'
         uses: actions/upload-artifact@v4
         with:
-          name: s3-firmware
-          path: build/s3/heisha_panel_s3.bin
+          name: ${{ matrix.target }}-firmware
+          path: build/${{ matrix.target }}/${{ matrix.firmware }}
           if-no-files-found: error
           overwrite: true
           retention-days: 1
 
-  ota-s3:
-    name: Update S3 over Wi-Fi
+  ota:
+    name: Update ${{ matrix.target }} over Wi-Fi
     needs: [desktop, firmware]
     # The tablet may be offline. Require all tests and both firmware matrix jobs.
     if: >-
       ${{ !cancelled() && github.ref == 'refs/heads/main' &&
           needs.desktop.result == 'success' && needs.firmware.result == 'success' }}
     runs-on: [self-hosted, Linux, X64]
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix: *panels
     concurrency:
-      group: ota-s3
+      group: ota-${{ matrix.target }}
       cancel-in-progress: false
     timeout-minutes: 8
     steps:
@@ -124,7 +132,7 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
-          name: s3-firmware
-          path: build/s3
-      - name: Upload once and verify S3 startup
-        run: ./tools/deploy-s3.sh
+          name: ${{ matrix.target }}-firmware
+          path: build/${{ matrix.target }}
+      - name: Upload once and verify ${{ matrix.target }} startup
+        run: ./tools/deploy-panel.sh ${{ matrix.target }}

@@ -97,13 +97,19 @@ only if the user explicitly requests it.
 - Each panel publishes only explicitly shared, directly received meters on
   `sensors/switchbot_<12 uppercase MAC digits>/temperature` as decimal °C
   via the existing non-retained broker path, including followers and
-  unselected meters. Never forward a received MQTT observation. Reject
+  unselected meters. Never forward an MQTT observation on a meter topic. Reject
   retained replay and expire these periodic readings after 60 seconds on
   all platforms, including control dispatch. Prefer a direct reading for
   ten seconds to suppress echoes, then show newer live MQTT readings in
   both the Bluetooth list and room control. On broker loss, fall back to
   fresh direct observations without extending their lifetime. Ordinary room topics retain
   their change-only, no-expiry behavior.
+- Only the master publishes the selected room reading as retained decimal °C
+  with one fractional digit on `heisha_panel/<prefix>/room_temperature`.
+  This output follows the shared room model, including MQTT and direct BLE
+  with Share off. Publish on value changes and ownership changes. Clear it
+  with an empty retained payload when unknown. Never consume it as a sensor
+  or preference. Keep individual meter topics non-retained and opt-in.
 - Run tests/test_heishamon.py, tests/test_heishamon_gui.py and
   tests/test_mqtt_service.py for decoding, selection and distribution.
   Physical radio reception and coexistence need separate board tests.
@@ -158,32 +164,49 @@ only if the user explicitly requests it.
 
 ## Automatic curve shift
 
-- Share curve_auto (default Off) and curve_offsets through retained MQTT
-  and local preferences. Wait for the two-second replay window. Only the
-  master controls TOP27 under confirmed weather-compensated water control.
-  Preserve normal CV regulation and manual pause. Disable manual curve edits
-  in Auto. Revalidate commands at dispatch and require fresh MQTT feedback.
-- panel_curve.h represents 5.0–35.0 °C targets in tenths using ten ordered
-  first-target thresholds for −4 through +5 K. Encode as one CSV of ten
-  three-digit numbers, with 351 for an unreachable level. Start at 0 K for
-  every target. If the target changes with an automatic shift in flight,
-  check for fresh matching MQTT feedback until the original deadline.
-  Restore the current target's offset if the superseded command arrives.
-  Show saved values for 16–22 °C every half degree in details.
-- Restore the saved offset when Auto starts or the target changes. Raise by
-  1 K after 60 active CV minutes below target without a room temperature rise.
-  Also raise once on Heating to Idle below target if no room temperature rise
-  occurred during that cycle, even before 60 minutes. Skip the idle step if
-  the timer already raised the offset in that cycle. Recheck compressor state
-  at dispatch. Compressor stops pause timing when no step is taken.
-  Reset on any rise, target or offset change,
-  reaching target, CV off, tank heating or defrost. Lower once by 1 K after
-  confirmed automatic shutdown due to crossing above the same target.
-- Save only learning steps requested and confirmed with the sun down in
-  Amsterdam. Use SNTP on ESP and system time on desktop. Skip learning if
-  time is unknown. Never persist daytime changes just because the sun sets.
-  Cover timing with test_tank_control.py, ordering and solar calculations
-  with test_heishamon.py and synchronization with test_mqtt_service.py.
+- Share `curve_auto` (default Off) through local preferences and retained
+  MQTT. Wait for the two-second replay window. Only the master controls TOP27
+  automatically under weather-compensated water control with CV enabled.
+  Require a valid room sensor and effective target, live MQTT, Heat or
+  Heat + Tank, valve on CV, defrost Off and no known fault. Recheck at
+  dispatch and require fresh matching MQTT feedback. Disable manual curve
+  edits during Auto. Manual CV and tank switches remain independent.
+- Keep the hidden shared `cv_margin` (default 0.2 °C, range 0.1–30.0 °C)
+  in integer tenths locally and decimal °C on `heisha_panel/<prefix>/cv_margin`.
+  Compare unrounded readings. At or beyond the margin request +5 K
+  immediately when cold or −5 K when hot. Inside the margin raise the
+  shift by 1 K every five minutes below target and lower it above target,
+  bounded to ±5 K. On reaching or crossing the target, take one immediate
+  step toward zero. At equality repeat toward zero every five minutes and
+  stop at zero. Repeated samples must not accelerate the steps. Require
+  matching live TOP27 MQTT feedback before stepping from an offset. Never
+  step from an unexecuted or timed-out correction. Retained replay
+  cannot confirm a command. On takeover adopt the reported correction
+  inside the margin and wait five minutes before the next timed step.
+  Start neutral after a target or sensor change inside the margin.
+  Keep the stage and timer in RAM only. Ignore old `curve_offsets` storage
+  and MQTT messages. No nighttime table, automatic CV switching or internal
+  thermostat writes.
+- The hidden shared preference `flow_min` applies to every outdoor and room
+  temperature with Auto on. Store and retain one CSV of water temperature in
+  tenths of °C (50–800) and UTC Unix seconds of the last decrease (0 for none).
+  Default `0,0` means unlearned. Use NVS `flow_min` or desktop/Android
+  `.flowmin`. Show the learned value read-only in Heat pump details.
+- Only the master learns the minimum, day and night. Require live compressor
+  feedback, active CV, no intentional shutdown, tank heating, fault or defrost.
+  On Heating to Idle below the room target with TOP6 at least 1 °C above
+  TOP42 (fallback TOP7), require the same water target as the last heating
+  observation. Add 1 °C to the minimum, initially to the reported target.
+  Skip unreachable increases. After three continuous hours limited
+  by the floor without a room temperature drop, try 1 °C lower at most once
+  per 24 hours with a valid clock. A saturated +5 K that cannot reach the
+  minimum does not count.
+- Interpolate TOP29–32 at TOP14 clamped to the outdoor endpoints. Round
+  the required shift up to whole K and respect −5 to +5 K. Recheck at
+  dispatch. Apply the higher of the stage and the required minimum shift
+  without changing the stage. Recalculate on weather changes and after late
+  feedback. Cover timing and hysteresis in test_tank_control.py and retained
+  state, master handover and commands in test_mqtt_service.py.
 - Keep round power buttons on the CV and TANK home and detail cards.
   Use the shared LVGL slide switch elsewhere. All power controls show
   confirmed state. Keep multi-option duration and level selectors as buttons.
@@ -211,30 +234,18 @@ only if the user explicitly requests it.
   Recheck before dispatch and require fresh Powerful_Mode_Time feedback.
   Test with test_panel_control.py and test_mqtt_service.py.
 
-## Zone 1 internal thermostat — December 12, 2026
+## Zone 1 internal thermostat
 
-- Automatic room control requires known TOP111. Water (0) keeps the existing
-  mode/power logic. Internal thermostat (2) uses only SetZ1HeatRequestTemperature
-  on the master connection, with fresh matching MQTT TOP27 confirmation.
-  External thermostat (1), thermistor (3) and unknown suspend automation.
-- Compare the selected sensor with the unrounded effective UI target. Request
-  ceil(target + 2) below it and ceil(target - 2) at equality or above. Never
-  copy TOP27 into the UI target or use TOP33 as the selected MQTT sensor.
-  Recheck demand and pump conditions before dispatch. Preserve manual controls.
-- The 10–30 °C room range follows the heating limits in
-  [the HeishaMon Home Assistant integration](https://github.com/kamaradclimber/heishamon-homeassistant/blob/main/custom_components/aquarea/climate.py).
-  Reject missing or out-of-range feedback and computed values. Confirm the
-  actual TOP27 semantics and limits on the installed model before relying on
-  this behavior. Host simulations cannot establish pump compatibility.
+- TOP111=2 displays the reported TOP27 room target (10–30 °C) read-only.
+  Never derive a Panasonic thermostat setpoint from the panel target.
+  External thermostat, thermistor and unknown sensors also disable automatic
+  curve correction. Powerful has separate rules.
 
 ## Control and settings review — December 12, 2026
 
 - Configure HeishaMon before loading preferences on all platforms. Configuration
   clears the model, including its tank goal. Read room and tank state directly
   from their shared models instead of caching copies in settings snapshots.
-- Only a confirmed automatic CV shutdown can authorize automatic power-on.
-  Revoke that permission on MQTT session or master changes, loss of the known
-  off state or a change away from heat-only mode. Manual Tank Off never grants it.
 - Check autonomous tank writes at scheduling, queuing and dispatch, including
   restoring the UI goal with independent regulation disabled. Require a live
   session, DHW enabled, a known pump target, confirmed defrost Off and no known
@@ -1126,42 +1137,16 @@ Confirmed in two full-data publications:
   destinations together. Do not infer this validates arbitrary proxy topology.
 
 
-## Automatic room-temperature control — December 11, 2026
+## Room-temperature inputs
 
-- Water control uses the hidden setting `cv_margin` (default 0.2 °C). Store
-  positive integer tenths locally and sync decimal °C from 0.1 to 30.0 on
-  `heisha_panel/<prefix>/cv_margin`. Request space heating On at or
-  below target minus the margin and Off at or above target plus the margin. Keep the
-  present state in between. Compare the unrounded measurement to thresholds
-  calculated in tenths. Keep the internal thermostat, Powerful and curve timer
-  comparisons independent of this margin.
-  The user deferred the tank-reheating side effect of mode changes; preserve it
-  rather than adding an unverified workaround or changing tank settings.
 - The selected external room sensor and the exact same effective target shown
   by the GUI feed a compact atomic model snapshot. Restore the saved local target
   into that model on settings load without overriding a selected MQTT target.
   MQTT target feedback and local edits retain their previous precedence.
   Persist the local and selected MQTT targets separately. Never persist the
   measured room temperature or control history.
-- The existing broker thread evaluates automatic demand. Require valid room and
-  target, fresh MQTT connectivity, a known mode 3/4, known pump power On, known
-  non-defrost state and no reported fault. Missing/invalid inputs suspend control;
-  the existing explicit no-expiry policy for room sensors remains unchanged.
-- Permit one attempt per above/below demand, target/sensor configuration and
-  MQTT generation. Feedback or repeated same-side readings never retransmit an
-  attempted request after failure. Inside the margin keep the current state. If current
-  mode already matches the demand, emit nothing; later mode feedback may reveal
-  that the still-unattempted demand needs its first correction. Serialize pending
-  requests and apply changed demand only after confirmation/cancellation/timeout.
-- Manual CV On/Off buttons are disabled while automatic control has valid
-  operating conditions, with current operating state shown in both CV views. Target +/- and other
-  supported controls remain available. Broker shutdown and actual Offline still
-  cancel requests; repeated Online and HTTP reset do not. New valid state after
-  reconnection may generate a fresh demand request; no old command is replayed.
-- Tests cover inclusive thresholds, readings inside the margin, saved and MQTT targets, invalid input,
-  pump-off/defrost/fault/unsupported-mode guards, no repeated attempts, and room
-  changes during pending requests, using only an isolated local broker. Model,
-  settings and both-size GUI tests cover effective target parity and control UI.
+- Only automatic curve shift and the independent Powerful rules use room
+  demand. Room readings and target changes never switch pump power or mode.
   Do not build firmware, restart the user's app or send live pump commands unless
   requested. This feature has no physical-board or real-pump validation yet.
 
@@ -1288,7 +1273,7 @@ Confirmed in two full-data publications:
   12 s plus 0–3 s boot-specific jitter after the last owner heartbeat before
   attempting failover. Queue only one CV request, clear it on loss, and destroy
   the old client/outbox. No queued CV command is replayed after a takeover.
-- Both automatic room demand and manual CV On/Off require master authority.
+- Both automatic curve shift and manual CV On/Off require master authority.
   Other UI controls remain usable on followers. Losing authority cancels pending
   CV requests. Gaining it permits a fresh room-demand evaluation. The master
   has orange details and settings icons.
@@ -1366,9 +1351,8 @@ Confirmed in two full-data publications:
   before SetHeatpump=1. CV uses mode 0/3/4 and the exclusive master connection;
   Tank toggles preserve heating/cooling/Auto and work on followers. Auto-Cool
   telemetry 7/8 maps to Auto wire commands 2/6 and canonical fresh confirmation.
-- Manual CV Off pauses the room controller until manual On; automatic CV Off with
-  DHW Off can power down and resume CV without enabling DHW. Function transactions
-  cancel on unexpected source mode/power, transport, ownership or room changes.
+- Function transactions cancel on unexpected source mode or power changes,
+  transport loss or loss of required ownership.
   Tank target requests must not block an explicit CV function request.
 - Autonomous tank and CV commands share the ownership socket; explicit Tank
   function commands use the selected ordinary MQTT transport. Every actual

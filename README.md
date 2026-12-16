@@ -306,7 +306,7 @@ Open **Settings → Bluetooth** to see meters found locally or through MQTT.
 Each row shows the sensor's Bluetooth address and temperature. Direct reception
 also shows humidity (RH), battery level (Bat) and signal strength in dBm.
 
-- **Share** publishes the temperature via MQTT from this panel. It is off
+- **Share** publishes the individual meter topic from this panel. It is off
   by default and saved locally for each meter. Check it on just one panel
   in Bluetooth range of that meter. You can share several meters.
 - **Use** selects one meter as the room temperature sensor on all panels
@@ -318,7 +318,8 @@ For panels outside Bluetooth range, enable **Share** on a panel that receives
 the meter directly. For example, a meter with address `AA:BB:CC:DD:EE:FF`
 publishes `21.7` for 21.7 °C on `sensors/switchbot_AABBCCDDEEFF/temperature`.
 The panel publishes at most once every 10 seconds per shared meter.
-Measurements are live and are never retained.
+These individual meter messages are never retained. The master also publishes
+the selected room temperature on a separate retained topic, even with **Share** off.
 After 60 seconds without fresh data the temperature becomes unknown and
 automatic room control waits for a new reading. The meter then disappears
 from the list unless **Share** or **Use** is checked. If MQTT disconnects,
@@ -347,8 +348,8 @@ the address field.
 
 When multiple panels control the same heat pump, connect them to **the same
 MQTT broker** and use the same HeishaMon prefix. The newest panel to join becomes
-**CV master**. Only that panel can switch space heating on/off, including the
-automatic room controller. All other UI controls remain available on followers.
+**CV master**. Only that panel can switch space heating on or off manually
+and send automatic curve corrections. All other UI controls remain available on followers.
 The master shows both the details and settings icons in orange. On other
 panels both icons are white. When two or more panels are online, a small
 number in the upper-right corner of the settings button shows the total,
@@ -364,6 +365,22 @@ brokers linked by forwarding do not share the broker's ownership session.
 Master announcements use retained `heisha_panel/<prefix>/cv_master` messages and
 a two-second heartbeat. Losing broker connectivity disables CV switching.
 
+### Current room temperature
+
+Subscribe to `heisha_panel/panasonic_heat_pump/room_temperature` to read the
+temperature shown on the master panel. If you changed the HeishaMon topic
+prefix, replace `panasonic_heat_pump` with that prefix.
+
+The master publishes the selected sensor reading in °C, for example `20.4`,
+when the displayed value changes or a new master takes over. The topic stays
+the same when you switch between Bluetooth and MQTT sensors. It works with
+Curve shift Auto on or off. Bluetooth **Share** only controls the individual
+meter topic.
+
+The broker retains the last value for new subscribers. The master clears it
+when the reading becomes invalid, expires or you select **None**. While no
+master is connected, the broker may still hold an older reading.
+
 ### Shared settings
 
 Each panel keeps its own Wi-Fi credentials, MQTT broker mode and address,
@@ -376,11 +393,11 @@ and Bluetooth **Share** checkboxes. Panels share the settings below under
 | `room_sensor` | Room temperature topic or `None` |
 | `target_topic` | External room target topic or `None` |
 | `room_target` | Panel room target in °C, e.g. `20.5` |
-| `cv_margin` | Water control switching margin in °C, 0.1–30.0, default `0.2`. Hidden from the panel UI. |
+| `cv_margin` | Auto curve shift margin on either side of the room target in °C, 0.1–30.0, default `0.2`. Hidden from the panel UI. |
 | `powerful_start_on` | Automatic Powerful start, 1 for On or 0 for Off |
 | `powerful_stop_on` | Automatic Powerful stop, 1 for On or 0 for Off |
 | `curve_auto` | Automatic curve shift, 1 for On or 0 for Off |
-| `curve_offsets` | Saved curve offsets, encoded as ten ordered thresholds |
+| `flow_min` | Learned minimum in tenths of °C and Unix time of the last decrease, separated by a comma. Default `0,0` means unlearned. |
 | `powerful_delta` | Powerful start threshold in °C, e.g. `1.0` |
 | `powerful_stop` | Powerful stop threshold in °C, e.g. `0.5` |
 | `tank_target` | Tank goal in whole °C |
@@ -419,8 +436,8 @@ mosquitto_sub -h PANEL_IP -p 1883 -t 'panasonic_heat_pump/#' -v
 
 Replace `PANEL_IP` with the panel's address and adjust the topic prefix if your
 HeishaMon configuration uses a different one. The broker routes MQTT messages between clients and processes HeishaMon sensor
-publications for the thermostat display. Explicit controls and automatic room
-demand publish commands through the selected MQTT transport. Internal retained
+publications for the thermostat display. Manual controls and automatic curve
+corrections publish commands through the selected MQTT transport. Internal retained
 values are held in RAM and lost when that broker stops. External retained values
 are managed by the selected external broker.
 
@@ -469,33 +486,13 @@ The master restores that topic if the broker has no valid retained value. After 
 arrives. The measured room temperature is never saved. Room control waits
 for a reading from the selected sensor and valid pump feedback.
 
-With a valid room sensor and target, the master panel uses the zone 1 sensor
-setting reported by the heat pump. Check **Heat pump details** before enabling
-room control. The panel does not change the Panasonic installer setting.
+Changing the room target never switches space heating or pump power on or off.
+Use **CV → Curve shift → Auto** for room-based curve corrections with Zone 1
+water control and weather compensation. The panel leaves the Panasonic
+installer settings unchanged. With an internal thermostat the reported
+**Panasonic room target** remains visible and the panel leaves it unchanged.
 
-- **Internal thermostat**. Leave space heating enabled on the Panasonic.
-  Below the panel target, the panel requests the target plus 2 °C. At or above
-  the target, it requests the target minus 2 °C. The comparison uses the exact
-  panel target. Only the Panasonic request rounds up to whole degrees.
-  At a 20.5 °C target, a reading of 20.4 °C requests 23 °C and a reading of
-  20.5 °C requests 19 °C. The CV page shows the reported **Panasonic room
-  target** separately. The panel keeps displaying your original 20.5 °C.
-  This automatic control leaves pump power, operating mode and tank settings
-  unchanged. The Panasonic uses its own sensor to decide whether to heat.
-- **Water temperature**. By default the panel turns space heating on when the room is
-  at least 0.2 °C below target and off when it is at least 0.2 °C above.
-  Between these thresholds it keeps the current state. For a 20 °C target,
-  heating starts at 19.8 °C or lower and stops at 20.2 °C or higher. If the tank is
-  already off, it can turn the pump off and resume heating after its own
-  confirmed shutdown within the same MQTT session and master ownership.
-- **External thermostat**, **Room thermistor** or unknown sensor. The panel
-  suspends automatic room control.
-
-Internal thermostat control requires Heat or Heat + Tank and a reported
-Panasonic room target of 10–30 °C. Requests outside this range are skipped.
-Select **None** under **Room temperature sensor** to stop automatic requests.
-The last Panasonic setting can remain in effect if the panel stops sending
-requests. Check the target on the controller when switching control methods.
+Powerful has separate start and stop rules. They work with Auto on or off.
 
 Use the **On/Off** switches on the left of the two Powerful rows in Settings
 to enable automatic start and stop independently. Both default to **On**.
@@ -524,13 +521,15 @@ In Heat and Heat + Tank modes this applies to all three durations (30, 60 and
 stop command leaves the pump and heating mode unchanged. If both thresholds
 apply, the panel keeps Powerful off.
 
-Selecting **CV Off** manually pauses room regulation until you select **CV On**
-again. Automatic room control leaves cooling and Auto modes unchanged.
+Use the CV power button to turn space heating off or back on. Check the
+heating state after upgrading, especially if a previous version switched
+heating off. The panel will leave it off until you or another controller
+enable it.
 
 The controller needs fresh MQTT feedback, a supported operating mode, known
 power and defrost states, and no active defrost or known fault. Missing room
-readings or targets suspend automatic commands. Room sensor values can remain
-unchanged indefinitely. Each change in demand or room configuration permits
+readings or targets suspend automatic commands. Ordinary MQTT room readings can remain
+unchanged indefinitely. SwitchBot readings expire after 60 seconds. Each change in demand or room configuration permits
 one automatic request. Unchanged readings and timeouts do not trigger retries.
 
 In Tank details, **Prevent unnecessary tank heating** enables independent tank
@@ -599,36 +598,58 @@ heating. Cooling/Auto modes are left to the pump controller. **Curve shift** is
 available from -5 to +5 K with confirmed water control and weather compensation.
 Unavailable or unknown settings have disabled controls.
 
-Turn on **CV → Curve shift → Auto** to let the master select the saved offset
-for each room target. Auto defaults to Off and is shared across panels. All
-offsets start at 0 K. A higher target always has an equal or higher saved
-offset. The panel adjusts neighbouring entries as needed to keep this order.
+**CV → Curve shift → Auto** adjusts the heating curve using room temperature.
+Auto defaults to Off and is shared across panels. The master adjusts the heating curve while the pump
+is heating the house or waiting for the compressor to start in Heat or
+Heat + Tank mode. Corrections pause during tank heating and defrost.
 
-- After 60 minutes of active space heating below target with no rise in room
-  temperature, the offset increases by 1 K. A stopped compressor pauses the timer.
-- When CV goes from **Heating** to **Idle**, the offset also increases by 1 K
-  if the room is still below target and the temperature never rose during
-  that heating cycle. This can happen before 60 minutes. The idle step
-  resets the timer and is skipped if the timer already raised the offset
-  during the same cycle.
-- Any room temperature rise, offset or target change, reaching target, CV
-  shutdown, tank heating or defrost resets the timer.
-- The offset drops by 1 K once the pump confirms an automatic CV shutdown
-  caused by the room warming above target. Manually switching CV off or
-  lowering the target does not trigger a drop.
+With a room target of 20 °C and the default margin of 0.2 °C, the panel
+requests the following corrections before applying the learned water minimum.
 
-Offsets stay between −5 and +5 K. The same `cv_margin` switching margin
-applies with Auto enabled. Manual shutdown pauses automatic
-control until you switch CV back on.
+| Room temperature | Requested correction |
+| --- | --- |
+| 19.8 °C or lower | +5 K immediately |
+| Above 19.8 °C and below 20 °C | Increase by 1 K every five minutes up to +5 K |
+| 20 °C | Move 1 K toward zero on arrival, then every five minutes until zero |
+| Above 20 °C and below 20.2 °C | Decrease by 1 K every five minutes down to −5 K |
+| 20.2 °C or higher | −5 K immediately |
 
-Daytime adjustments are temporary. Only adjustments requested and confirmed
-at night update the saved table. Sunset alone saves nothing. The panel uses
-network time and calculates sunrise and sunset locally for Amsterdam. Desktop
-and Android use the system clock. Without valid time the panel skips saving new offsets.
+When the room warms to 20 °C with a +5 K shift, the shift drops to +4 K
+immediately. If the temperature stays there, the shift falls to +3 K after
+five minutes and reaches zero after twenty minutes. At 20.1 °C the steps
+continue through zero toward −5 K. Cooling down works in reverse.
+A reading that skips over the target also triggers the first step unless
+it reaches the opposite margin, which takes precedence.
+Timed steps require matching live pump feedback. A new master keeps the
+reported shift inside the margin and waits five minutes before stepping.
+The same rules apply day and night.
+The shared `cv_margin` sets both boundaries.
+Older saved room offset tables are ignored.
 
-**Heat pump details** shows saved offsets from 16 to 22 °C in 0.5 °C steps.
-MQTT targets such as 20.3 °C have their own offset even when they fall
-between the displayed rows. Offsets always use whole K.
+**Learned flow minimum** in **Heat pump details → Water temperatures** shows
+one minimum water target for all outdoor temperatures. It starts at `--`.
+With Auto on, the master learns this minimum day and night. It limits every
+correction. For example, with a 30 °C base water target and a 28 °C
+minimum, a request for −5 K becomes −2 K. The room correction remains −5 K
+until the room cools to the target, so the final shift can change as the
+outdoor temperature changes.
+
+- When space heating changes to Idle below the room target, the panel checks
+  whether the outlet is at least 1 °C above the reported water target.
+  It skips stops where the target changed at the same time. An overshoot
+  suggests why the compressor stopped, but cannot prove the cause. The first
+  qualifying stop sets the minimum to that target plus 1 °C. Subsequent
+  qualifying stops raise the minimum by 1 °C. A stop alone has no effect.
+- After three continuous hours of space heating with the minimum limiting
+  the target and the room temperature steady or rising, the panel tries
+  1 °C lower. It needs a valid clock and waits at least 24 hours between
+  decreases, including across restarts.
+- The panel reads the four Zone 1 curve points and the outdoor temperature.
+  It rounds the required shift up to a whole K. The pump may round its
+  water target differently. If the +5 K limit prevents reaching the minimum,
+  the panel pauses the three-hour trial.
+  If a learned minimum exists and the curve is unavailable, automatic
+  shift commands wait for valid readings.
 
 Turn Auto off to use **−1 K** and **+1 K** again. The last offset is kept.
 Manual adjustment stays available during pending requests, within the -5 to +5 K
@@ -788,22 +809,29 @@ the profile defaults to P4 for existing scripts. This command uploads the existi
 firmware; it does not build it. If an upload is interrupted, reconnect and check
 the firmware version before trying again.
 
-### Automatic S3 updates with GitHub Actions
+### Automatic S3 and P4 updates with GitHub Actions
 
 On a push to `main` or a manual run on `main`, the self-hosted Linux runner
-updates the S3 after the desktop tests and both firmware builds succeed.
-The Android tablet can be offline. The OTA job uses the S3 application from
-that workflow run. It never uploads to the P4.
+updates the S3 and P4 one at a time after the desktop tests and both firmware
+builds succeed. The Android tablet can be offline. Each panel receives its
+own application from the same workflow run. If one panel is offline, the
+workflow still attempts the other update.
 
-On the runner, create `~/Projects/etc/heisha-panel/s3` next to `tablet`.
-Put the S3's IPv4 address on one line, for example `192.168.1.51`. Keep
-this file outside Git and reserve the address in your DHCP server.
-The runner needs `curl`, `jq` and HTTP access to the panel on the trusted LAN.
-Run `./tools/deploy-s3.sh` to deploy an existing S3 build using the same file.
+On the runner, put each panel's IPv4 address on one line in its own file.
 
-The job checks the panel type and readiness, uploads once, then waits up
-to two minutes for the other OTA slot to report a successful startup. If the
-job fails, check the panel before rerunning it.
+| Panel | Address file | Example |
+| --- | --- | --- |
+| S3 | `~/Projects/etc/heisha-panel/s3` | `192.168.1.51` |
+| P4 | `~/Projects/etc/heisha-panel/p4` | `192.168.1.50` |
+
+Keep these files outside Git and reserve the addresses on your DHCP server.
+The runner needs `curl`, `jq` and HTTP access to both panels on the trusted LAN.
+To deploy an existing build manually, use `./tools/deploy-panel.sh s3` or
+`./tools/deploy-panel.sh p4`.
+
+Each job checks the panel type and readiness, uploads once, then waits up
+to two minutes for the other OTA slot to report a successful startup. If a
+job fails, check that panel before rerunning the failed job.
 
 ## Common questions
 

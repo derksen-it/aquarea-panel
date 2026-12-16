@@ -3,7 +3,6 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
-#include "panel_curve.h"
 #include "panel_switchbot.h"
 
 #define PANEL_HEISHAMON_DEFAULT_PREFIX "panasonic_heat_pump"
@@ -24,6 +23,7 @@ typedef enum {
     PANEL_HM_HEATING_MODE, PANEL_HM_ZONE_REQUEST,
     PANEL_HM_ZONE_SENSOR,
     PANEL_HM_HEATING_CONTROL, PANEL_HM_QUIET, PANEL_HM_POWERFUL, PANEL_HM_TANK_DELTA,
+    PANEL_HM_CURVE_HOT, PANEL_HM_CURVE_COOL, PANEL_HM_CURVE_WARM_OUT, PANEL_HM_CURVE_COLD_OUT,
     PANEL_HM_FIELD_COUNT,
 } panel_hm_field_t;
 
@@ -89,7 +89,7 @@ typedef struct {
     panel_hm_counter_reading_t counters[PANEL_HM_COUNTER_COUNT];
     panel_hm_power_source_t power_source;
     panel_hm_reading_t delta_t, curve_correction;
-    bool error_known;
+    bool error_known, compressor_live;
     char error[12];
     bool cop_known;
     float cop;
@@ -168,11 +168,12 @@ void panel_prevention_published(bool enabled);
 void panel_room_set_cv_margin(int tenths);
 void panel_room_set_powerful_enabled(bool start, bool stop);
 void panel_room_set_curve_auto(bool enabled);
+/* One shared floor for all outdoor temperatures. Zero means unlearned. */
+typedef struct { int tenths; int64_t lowered_at; } panel_flow_min_t;
+void panel_flow_min_restore(panel_flow_min_t value);
+bool panel_flow_min_take_update(panel_flow_min_t *value);
+bool panel_flow_min_learn(panel_flow_min_t previous, panel_flow_min_t value);
 void panel_curve_wait_for_sync(bool waiting);
-void panel_curve_snapshot(panel_curve_table_t *table);
-void panel_curve_restore(const panel_curve_table_t *table);
-bool panel_curve_take_update(panel_curve_table_t *table);
-void panel_curve_learn(int target, int offset);
 void panel_room_set_powerful_stop(int tenths);
 void panel_room_set_powerful_threshold(int tenths);
 /* Restore a saved preference without overriding a selected MQTT target. */
@@ -184,11 +185,16 @@ typedef struct {
     uint64_t powerful_edit;
     int powerful_stop_tenths, cv_margin_tenths;
     bool powerful_stop_enabled, curve_auto, curve_sync_pending;
-    int learned_offset;
-    uint64_t curve_reset;
+    int curve_stage, curve_direction;
+    /* Nonzero until the control worker checks the offset before a target crossing. */
+    int curve_arrival_from;
+    panel_flow_min_t flow_min;
+    uint64_t heating_reset, stable_reset;
 } panel_room_control_input_t;
 /* Atomic, compact view of the same selected room and effective UI target. */
 void panel_room_control_input(panel_room_control_input_t *input);
+/* Update the stage only if the selected reading still matches the decision. */
+bool panel_room_curve_set_stage(panel_room_control_input_t *input, int stage, bool takeover);
 
 
 /* Only incoming MQTT feedback can confirm a command, never cached HTTP data. */
