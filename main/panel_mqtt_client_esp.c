@@ -15,6 +15,19 @@ static int expected, received, message_qos, message_retain;
 static panel_mqtt_receive_fn receiver;
 static panel_mqtt_disconnect_fn disconnected;
 
+static bool start_client(esp_mqtt_client_handle_t *handle, const esp_mqtt_client_config_t *config,
+                         esp_event_handler_t handler)
+{
+    *handle = esp_mqtt_client_init(config);
+    if (!*handle) return false;
+    if (esp_mqtt_client_register_event(*handle, ESP_EVENT_ANY_ID, handler, NULL) == ESP_OK &&
+        esp_mqtt_client_start(*handle) == ESP_OK) return true;
+    // No task was started. Release the handle before normal shutdown runs.
+    esp_mqtt_client_destroy(*handle);
+    *handle = NULL;
+    return false;
+}
+
 static void event_received(void *argument, esp_event_base_t base, int32_t event_id, void *data)
 {
     (void)argument; (void)base;
@@ -96,10 +109,7 @@ bool panel_mqtt_client_start(const char *host, int port, const char *prefix,
         .task = {.stack_size = 6144, .priority = 3},
         .buffer = {.size = 1024, .out_size = 512},
     };
-    client = esp_mqtt_client_init(&config);
-    if (!client) return false;
-    return esp_mqtt_client_register_event(client, ESP_EVENT_ANY_ID, event_received, NULL) == ESP_OK &&
-           esp_mqtt_client_start(client) == ESP_OK;
+    return start_client(&client, &config, event_received);
 }
 
 bool panel_mqtt_client_poll(void)
@@ -139,6 +149,8 @@ bool panel_mqtt_lease_announce(void)
 {
     if (!lease || atomic_load(&lease_failed)) return false;
     if (atomic_load(&lease_awaiting_ack)) return true;
+    // Packet IDs may repeat. Clear the previous ACK before publish can fire a new one.
+    atomic_store(&lease_acknowledged, -1);
     atomic_store(&lease_announcement, -1);
     atomic_store(&lease_sent_ms, (unsigned)panel_now_ms());
     atomic_store(&lease_awaiting_ack, true);
@@ -172,8 +184,6 @@ bool panel_mqtt_lease_start(const char *host, int port, const char *id,
         strlen(offline) >= sizeof(lease_offline)) return false;
     strcpy(lease_topic, topic); strcpy(lease_online, online); strcpy(lease_offline, offline);
     atomic_store(&lease_ready, false); atomic_store(&lease_failed, false);
-    atomic_store(&lease_announcement, -1);
-    atomic_store(&lease_acknowledged, -1);
     atomic_store(&lease_claimed, false);
     atomic_store(&lease_awaiting_ack, false);
     esp_mqtt_client_config_t config = {
@@ -187,9 +197,7 @@ bool panel_mqtt_lease_start(const char *host, int port, const char *id,
         .buffer = {.size = 512, .out_size = 512},
         .outbox.limit = 512,
     };
-    lease = esp_mqtt_client_init(&config);
-    return lease && esp_mqtt_client_register_event(lease, ESP_EVENT_ANY_ID, lease_event, NULL) == ESP_OK &&
-           esp_mqtt_client_start(lease) == ESP_OK;
+    return start_client(&lease, &config, lease_event);
 }
 
 bool panel_mqtt_lease_poll(void)
@@ -220,7 +228,7 @@ void panel_mqtt_lease_stop(void)
 {
     atomic_store(&lease_ready, false);
     if (!lease) return;
-    if (!atomic_load(&lease_failed))
+    if (atomic_load(&lease_claimed) && !atomic_load(&lease_failed))
         esp_mqtt_client_publish(lease, lease_topic, lease_offline, (int)strlen(lease_offline), 0, true);
     esp_mqtt_client_stop(lease);
     esp_mqtt_client_destroy(lease);

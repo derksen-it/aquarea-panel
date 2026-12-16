@@ -12,6 +12,24 @@ Keep exactly one firmware build profile per board, `s3` for the ESP32-S3
 and `p4` for the ESP32-P4. Create an additional profile for either board
 only if the user explicitly requests it.
 
+## S3 MQTT master takeover — December 16, 2026
+
+- Use `CONFIG_ESP_MAIN_TASK_STACK_SIZE=8192` on S3, including in existing
+  local sdkconfig files. The 3584-byte main stack overflowed during startup.
+  Increasing it alone left insufficient internal memory to start the OTA
+  HTTP server (`ESP_ERR_HTTPD_TASK`). Both builds rolled back. Keep the
+  8192-byte MQTT service task stack in PSRAM alongside the client stacks.
+  Pair FreeRTOS task creation and deletion with the matching WithCaps APIs.
+  The combined fix passed the S3 update from ota_0 to ota_1. USB confirmed
+  startup and the master role, and live MQTT announcements matched the S3 ID.
+- Keep ESP-MQTT task stacks in PSRAM on S3, including existing sdkconfig
+  files. With Bluetooth enabled, telemetry connected but the second client
+  logged `Error create mqtt task` every two seconds. The S3 stayed a follower.
+- After the S3 OTA update from ota_1 to ota_0, startup checks passed and
+  the S3 took over from the running desktop. Verify a new live cv_master ID
+  while both panels still publish presence. The desktop should retain only
+  its telemetry connection. OTA readiness alone cannot confirm takeover.
+
 ## OTA hardware test — December 16, 2026
 
 - Both S3 and P4 revision 1.3 switched from ota_0 to ota_1, passed the

@@ -37,9 +37,9 @@ typedef struct {
     struct { int size, out_size; } buffer;
     struct { int limit; } outbox;
 } esp_mqtt_client_config_t;
-typedef void (*event_callback_t)(void *, esp_event_base_t, int32_t, void *);
+typedef void (*esp_event_handler_t)(void *, esp_event_base_t, int32_t, void *);
 esp_mqtt_client_handle_t esp_mqtt_client_init(const esp_mqtt_client_config_t *);
-int esp_mqtt_client_register_event(esp_mqtt_client_handle_t, int, event_callback_t, void *);
+int esp_mqtt_client_register_event(esp_mqtt_client_handle_t, int, esp_event_handler_t, void *);
 int esp_mqtt_client_start(esp_mqtt_client_handle_t);
 int esp_mqtt_client_subscribe(esp_mqtt_client_handle_t, const char *, int);
 int esp_mqtt_client_publish(esp_mqtt_client_handle_t, const char *, const char *, int, int, int);
@@ -54,7 +54,7 @@ HARNESS = r'''
 #include <string.h>
 #include <stdio.h>
 #include <time.h>
-static event_callback_t callback;
+static esp_event_handler_t callback;
 static int subscriptions, publications, deliveries, disconnected, invalid, destroyed;
 static const char *const expected_topics[] = {
     "heisha_panel/pump/#", "pump/main/#", "pump/extra/#", "pump/LWT",
@@ -62,7 +62,8 @@ static const char *const expected_topics[] = {
 };
 enum { TOPIC_COUNT = sizeof(expected_topics) / sizeof(expected_topics[0]) };
 static uint64_t clock_ms;
-static bool early_puback;
+static bool early_puback, fail_registration, fail_start, reuse_mid;
+static int stops;
 int heisha_test_clock(clockid_t clock, struct timespec *time) {
     (void)clock; time->tv_sec = clock_ms / 1000; time->tv_nsec = clock_ms % 1000 * 1000000; return 0;
 }
@@ -78,9 +79,9 @@ esp_mqtt_client_handle_t esp_mqtt_client_init(const esp_mqtt_client_config_t *co
     }
     return (void *)1;
 }
-int esp_mqtt_client_register_event(void *client, int id, event_callback_t function, void *argument)
-{ (void)client; (void)id; (void)argument; callback = function; return 0; }
-int esp_mqtt_client_start(void *client) { (void)client; return 0; }
+int esp_mqtt_client_register_event(void *client, int id, esp_event_handler_t function, void *argument)
+{ (void)client; (void)id; (void)argument; callback = function; return fail_registration ? -1 : 0; }
+int esp_mqtt_client_start(void *client) { (void)client; assert(!fail_registration); return fail_start ? -1 : 0; }
 int esp_mqtt_client_subscribe(void *client, const char *topic, int qos) {
     (void)client;
     static bool seen[TOPIC_COUNT];
@@ -97,13 +98,14 @@ int esp_mqtt_client_publish(void *client, const char *topic, const char *payload
     assert(qos == 0 || (coordination && qos == 1));
     assert(retain == (strstr(topic, "target_temperature") != NULL || coordination));
     int mid = ++publications;
+    if (reuse_mid) --mid;
     if (coordination && qos == 1 && early_puback) {
         esp_mqtt_event_t ack = {.msg_id = mid};
         callback(NULL, NULL, MQTT_EVENT_PUBLISHED, &ack);
     }
     return mid;
 }
-int esp_mqtt_client_stop(void *client) { (void)client; return 0; }
+int esp_mqtt_client_stop(void *client) { (void)client; ++stops; return 0; }
 int esp_mqtt_client_destroy(void *client) { (void)client; ++destroyed; return 0; }
 static void receive(const char *topic, const void *value, int length, int qos, int retain) {
     assert(!strcmp(topic, "pump/main/Main_Outlet_Temp"));
@@ -165,13 +167,43 @@ int main(void) {
     event(MQTT_EVENT_CONNECTED, &data); // ACK fires before publish returns its ID.
     assert(panel_mqtt_lease_poll() && panel_mqtt_lease_ready());
     early_puback = false;
+    reuse_mid = true; // ESP-MQTT may randomly reuse the previous packet ID.
     int sent = publications;
     assert(panel_mqtt_lease_announce());
+    assert(panel_mqtt_lease_poll());
     assert(panel_mqtt_lease_announce());
     assert(publications == sent + 1); // Only one unacknowledged heartbeat.
     clock_ms += 5001;
     assert(!panel_mqtt_lease_poll() && !panel_mqtt_lease_ready());
     panel_mqtt_lease_stop(); assert(destroyed == 4);
+    int before_stops = stops;
+    sent = publications;
+    fail_start = true;
+    assert(!panel_mqtt_lease_start("broker.local", 1883, "hp-cv-fixed", "heisha_panel/pump/cv_master",
+                                  "online fixture", "offline fixture"));
+    panel_mqtt_lease_stop();
+    assert(!panel_mqtt_client_start("broker.local", 1883, "pump", receive, disconnect));
+    panel_mqtt_client_stop();
+    assert(destroyed == 6 && stops == before_stops && publications == sent);
+    fail_start = false;
+    reuse_mid = false;
+    assert(panel_mqtt_lease_start("broker.local", 1883, "hp-cv-fixed", "heisha_panel/pump/cv_master",
+                                 "online fixture", "offline fixture"));
+    panel_mqtt_lease_stop(); // Shutdown before CONNACK cannot announce offline.
+    assert(destroyed == 7 && stops == before_stops + 1 && publications == sent);
+    fail_registration = true;
+    assert(!panel_mqtt_lease_start("broker.local", 1883, "hp-cv-fixed", "heisha_panel/pump/cv_master",
+                                  "online fixture", "offline fixture"));
+    panel_mqtt_lease_stop();
+    assert(destroyed == 8 && stops == before_stops + 1 && publications == sent);
+    fail_registration = false;
+    early_puback = true;
+    assert(panel_mqtt_lease_start("broker.local", 1883, "hp-cv-fixed", "heisha_panel/pump/cv_master",
+                                 "online fixture", "offline fixture"));
+    event(MQTT_EVENT_CONNECTED, &data);
+    assert(panel_mqtt_lease_poll() && panel_mqtt_lease_ready());
+    panel_mqtt_lease_stop();
+    assert(destroyed == 9 && stops == before_stops + 2 && publications == sent + 2);
     puts("ESP MQTT adapter: fragments, subscriptions, retention and disconnect checks passed.");
 }
 '''

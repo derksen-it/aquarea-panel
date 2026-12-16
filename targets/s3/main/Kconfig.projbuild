@@ -1,1 +1,11 @@
 rsource "../../../main/Kconfig.projbuild"
+
+config HEISHA_S3_MQTT_PSRAM
+    bool
+    default y
+    depends on SPIRAM && FREERTOS_TASK_CREATE_ALLOW_EXT_MEM
+    select MQTT_TASK_STACK_ON_EXTERNAL_MEMORY
+    help
+        Keep the telemetry and CV master MQTT stacks in PSRAM, including
+        on existing S3 builds. With Bluetooth active, internal RAM can run
+        out before the second MQTT task starts.
