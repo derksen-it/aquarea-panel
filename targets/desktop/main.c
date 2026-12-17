@@ -4,6 +4,7 @@
 #include <signal.h>
 #include <SDL.h>
 #include "lvgl.h"
+#include "panel_control.h"
 #include "panel_gui.h"
 #include "panel_heishamon.h"
 #include "panel_mqtt_desktop.h"
@@ -23,10 +24,22 @@ int main(int argc, char **argv)
     const char *prefix = PANEL_HEISHAMON_DEFAULT_PREFIX;
     uint64_t stale_ms = PANEL_HEISHAMON_DEFAULT_STALE_MS;
     unsigned long duration_ms = 0;
+    bool offset_pending = false;
+    int offset = 0;
     const char *screenshot = NULL;
     for(int i = 1; i < argc; ++i) {
         if(strcmp(argv[i], "--p4") == 0) size = 720;
         else if(strcmp(argv[i], "--s3") == 0) size = 480;
+        else if(strcmp(argv[i], "--offset") == 0) {
+            const char *arg = i + 1 < argc ? argv[++i] : "";
+            const char *digit = arg + (*arg == '-' || *arg == '+');
+            if (offset_pending || *digit < '0' || *digit > '5' || digit[1]) {
+                fprintf(stderr, "Specify --offset once with an integer from -5 to +5 K\n");
+                return EXIT_FAILURE;
+            }
+            offset = (*digit - '0') * (*arg == '-' ? -1 : 1);
+            offset_pending = true;
+        }
         else if(strcmp(argv[i], "--prefix") == 0 && i + 1 < argc) prefix = argv[++i];
         else if(strcmp(argv[i], "--stale-seconds") == 0 && i + 1 < argc) {
             char *end;
@@ -43,7 +56,7 @@ int main(int argc, char **argv)
             duration_ms = 100;
         }
         else {
-            fprintf(stderr, "Usage: %s [--p4|--s3] [--smoke-test] [--screenshot output.bmp] [--prefix topic] [--stale-seconds seconds]\n", argv[0]);
+            fprintf(stderr, "Usage: %s [--p4|--s3] [--offset K] [--smoke-test] [--screenshot output.bmp] [--prefix topic] [--stale-seconds seconds]\n", argv[0]);
             return EXIT_FAILURE;
         }
     }
@@ -88,7 +101,18 @@ int main(int argc, char **argv)
     signal(SIGTERM, request_stop);
     (void)panel_mqtt_desktop_start();
     uint32_t started = SDL_GetTicks();
+    uint32_t next_offset_check = 0;
     while(!stop_requested && (duration_ms == 0 || (uint32_t)(SDL_GetTicks() - started) < duration_ms)) {
+        if (offset_pending) {
+            uint32_t elapsed = SDL_GetTicks() - started;
+            if (elapsed >= 30000) {
+                fprintf(stderr, "Startup offset %+d K skipped after 30 seconds waiting for MQTT and curve control\n", offset);
+                offset_pending = false;
+            } else if (elapsed >= next_offset_check) {
+                offset_pending = !panel_control_startup_offset(offset);
+                next_offset_check = elapsed + 100;
+            }
+        }
         uint32_t delay = lv_timer_handler();
         SDL_Delay(delay > 10 ? 10 : (delay == 0 ? 1 : delay));
     }

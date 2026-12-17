@@ -51,5 +51,5 @@ add_executable(heisha_panel_desktop main.c panel_mqtt_desktop.c
     ../../main/panel_mqtt_service.c ../../main/panel_master.c)
 target_include_directories(heisha_panel_desktop PRIVATE ../../main)
 target_link_libraries(heisha_panel_desktop PRIVATE lvgl::lvgl heisha_mosquitto heisha_settings heisha_mqtt_client)
-target_compile_definitions(heisha_panel_desktop PRIVATE PANEL_MQTT_PORT=1884)
+target_compile_definitions(heisha_panel_desktop PRIVATE PANEL_MQTT_PORT=1884 PANEL_DESKTOP)
 target_compile_options(heisha_panel_desktop PRIVATE -Wall -Wextra -Werror)

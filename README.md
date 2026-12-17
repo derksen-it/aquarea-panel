@@ -640,10 +640,13 @@ Heat + Tank mode. Corrections pause during tank heating and defrost.
 
 The master waits five minutes before the first automatic step and at least
 five minutes between steps. Each step changes the reported shift by 1 K.
-For 30 minutes after the panel sees space heating switch from off to on,
-Auto can lower the shift but cannot raise it. This applies to both manual
-and automatic starts. The saved shift is still restored before an automatic
-restart.
+Auto can lower the shift but cannot raise it for 30 minutes after space
+heating starts, manually or automatically. Each compressor restart while
+space heating is enabled starts a fresh 30-minute wait, even if an earlier
+wait is still running. The panel detects a restart when compressor frequency
+(TOP8) changes from 0 Hz to a positive value. A first positive reading,
+retained replay and changes between positive frequencies do not start a wait.
+The saved shift is still restored before an automatic CV restart.
 
 The master shares the end of this wait as a retained UTC timestamp in
 milliseconds on `heisha_panel/<prefix>/cv_warmup_until`. A new master
@@ -684,8 +687,9 @@ adjustment can exceed 1 K.
 If a switch or restore request goes unconfirmed, the master checks demand
 and the reported pump state again. It can repeat the same request after
 30 seconds. Only fresh feedback confirms a change. The master verifies the
-current shift before enabling heating. After a restart, decreases can resume after five minutes and increases
-after 30 minutes. Each step uses the last reported correction.
+current shift before enabling heating. After a CV restart, decreases can
+resume after five minutes. Increases must wait 30 minutes from the latest
+CV or compressor start. Each step uses the last reported correction.
 
 For example, with a 20 °C target, a rise from 18.0 to 18.1 °C changes
 the next step from +1 K to −1 K. If five minutes have already passed,
@@ -1022,6 +1026,21 @@ From the project directory:
 ```
 
 You can also build with `./build.sh` (desktop is the default).
+
+To set the absolute zone 1 curve shift once at startup, use an integer
+from −5 to +5 K. For example, this requests −5 K from the connected pump.
+
+```bash
+./build/desktop/heisha_panel_desktop --offset -5
+```
+
+The desktop app waits up to 30 seconds for MQTT and valid feedback showing
+weather-compensated water control. If the reported shift already matches,
+it skips the command. Otherwise it sends one non-retained request and checks
+for fresh MQTT confirmation. Check the terminal for the result. The option
+works with either window size and the selected HeishaMon prefix. It leaves
+Auto enabled if it was already on, so Auto may change the shift again.
+Closing the app does not undo the command.
 
 Use `--s3` instead of `--p4` for a 480 × 480 window; the default is 720 × 720.
 Close the window to exit. Both sizes use LVGL 9.3.0, matching the P4; the S3

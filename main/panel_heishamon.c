@@ -806,6 +806,12 @@ void panel_tank_goal_saved(uint64_t version)
 
 #define CV_WARMUP_MS (30ULL * 60 * 1000)
 
+static void start_cv_warmup(uint64_t now_ms)
+{
+    model.cv_warmup_until = now_ms + CV_WARMUP_MS;
+    model.cv_warmup_utc = model.pending_warmup_utc = 0;
+}
+
 /* Track actual CV starts even between control ticks and while Auto is off.
  * A panel joining an already running system has not observed a start. */
 static void track_cv_start(uint64_t now_ms, bool replay)
@@ -819,9 +825,7 @@ static void track_cv_start(uint64_t now_ms, bool replay)
     } else if (model.cv_was_off && power->known && mode->known) {
         model.cv_was_off = false;
         // A retained on state after reconnect cannot date the transition.
-        if (replay) return;
-        model.cv_warmup_until = now_ms + CV_WARMUP_MS;
-        model.cv_warmup_utc = model.pending_warmup_utc = 0;
+        if (!replay) start_cv_warmup(now_ms);
     }
 }
 
@@ -919,6 +923,7 @@ static bool receive_locked(const char *name, const void *payload, size_t length,
     if (model.mqtt_offline && !http) goto done;  // Require a new Online after an explicit Offline.
     unsigned parameter = error ? PANEL_HM_ERROR_PARAMETER :
         counter >= 0 ? PANEL_HM_FIELD_COUNT + (unsigned)counter : (unsigned)field;
+    const bool previous_replay = model.tracking[parameter].replay;
     model.tracking[parameter].revision = ++revision;
     model.tracking[parameter].source = http ? SOURCE_HTTP : SOURCE_MQTT;
     model.tracking[parameter].replay = replay;
@@ -962,7 +967,14 @@ static bool receive_locked(const char *name, const void *payload, size_t length,
             ((field == PANEL_HM_VALVE || field == PANEL_HM_DEFROST) && (!known || value == 1))) {
             ++heating_reset;
         }
-        if (field == PANEL_HM_COMPRESSOR && (!known || value == 0)) ++stable_reset;
+        if (field == PANEL_HM_COMPRESSOR) {
+            if (!known || value == 0) ++stable_reset;
+            // A compressor can cycle while CV stays enabled. Only an observed
+            // zero followed by a positive frequency dates a new start.
+            if (known && value > 0 && reading->known && reading->value == 0 &&
+                !previous_replay && !replay && !model.cv_was_off)
+                start_cv_warmup(now_ms);
+        }
         if ((field == PANEL_HM_MODE || field == PANEL_HM_VALVE) && known && reading->known && reading->value != value) {
             model.power_epoch_ms = now_ms;
             model.power_epoch_known = true;

@@ -247,7 +247,11 @@ only if the user explicitly requests it.
   enabling CV, require a newer live TOP27 matching the current requirement.
   A missing echo of an obsolete shift must not block control indefinitely.
 - Block upward automatic steps for 30 minutes after an observed CV
-  off-to-on transition, including manual starts. Track mode and power
+  off-to-on transition, including manual starts. While CV is enabled, restart
+  the same 30-minute wait on each observed TOP8 transition from 0 Hz to a
+  positive frequency. Neither sample may be retained replay. The first
+  positive reading and speed changes while running do not count. A compressor
+  stop alone does not clear the wait. Track mode, power and compressor
   feedback in RAM independently of Auto, master role and valve position.
   A first observation of already active CV does not establish a start.
   Share the running timer as retained runtime state, not a preference.

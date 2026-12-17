@@ -28,6 +28,7 @@ static struct {
     panel_cv_action_t action;
     int value, source_mode;
     bool owned, function_command, tank_function, cycle_sent;
+    bool startup_offset;
     uint64_t curve_configuration, source_revision, room_rise;
     cycle_action_t cycle_action;
     int stop_target, stop_offset;
@@ -238,6 +239,7 @@ static bool queue_request(panel_cv_action_t action, int value, const panel_hm_sn
     request.action = action;
     request.value = value;
     request.owned = owned;
+    request.startup_offset = false;
     request.function_command = function_change.active;
     request.tank_function = function_change.active && function_change.tank;
     request.field = field;
@@ -338,6 +340,21 @@ static bool curve_active(const panel_hm_snapshot_t *view)
         (curve_edit.pending || (request.phase != CV_IDLE && request.action == PANEL_CV_SHIFT));
 }
 
+static void remember_curve_edit(int value, const panel_hm_snapshot_t *view)
+{
+    curve_edit.known = true;
+    curve_edit.desired = value;
+    curve_edit.mqtt_generation = view->mqtt_generation;
+    curve_edit.edited_ms = panel_now_ms();
+}
+
+static void finish_startup_offset(const char *message)
+{
+    if (!request.startup_offset) return;
+    fprintf(stderr, "Startup offset %+d K: %s\n", request.value, message);
+    request.startup_offset = false;
+}
+
 static bool edit_curve(int value, const panel_hm_snapshot_t *view)
 {
     panel_room_control_input_t room;
@@ -345,10 +362,7 @@ static bool edit_curve(int value, const panel_hm_snapshot_t *view)
     if (room.curve_auto || !request.available || value < -5 || value > 5 || !view->curve_correction.known ||
         !cv_supported(PANEL_CV_SHIFT, PANEL_HM_ZONE_REQUEST, view)) return false;
     bool immediate = !function_change.active && request.phase == CV_IDLE && !curve_edit.pending;
-    curve_edit.known = true;
-    curve_edit.desired = value;
-    curve_edit.mqtt_generation = view->mqtt_generation;
-    curve_edit.edited_ms = panel_now_ms();
+    remember_curve_edit(value, view);
     if (immediate) {
         bool accepted = queue_request(PANEL_CV_SHIFT, value, view, false, false);
         if (request.phase == CV_IDLE) curve_edit.known = false;
@@ -372,6 +386,24 @@ bool panel_control_request(panel_cv_action_t action, int value)
     pthread_mutex_unlock(&mutex);
     return allowed;
 }
+
+#ifdef PANEL_DESKTOP
+bool panel_control_startup_offset(int value)
+{
+    pthread_mutex_lock(&mutex);
+    panel_hm_snapshot_t view;
+    panel_heishamon_snapshot(panel_now_ms(), &view);
+    bool accepted = !function_change.active && !curve_edit.pending && view.curve_correction.known &&
+        queue_request(PANEL_CV_SHIFT, value, &view, false, false);
+    if (accepted) {
+        request.startup_offset = request.phase == CV_QUEUED;
+        if (request.startup_offset) remember_curve_edit(value, &view);
+        fprintf(stderr, "Startup offset %+d K: %s\n", value, request.message);
+    }
+    pthread_mutex_unlock(&mutex);
+    return accepted;
+}
+#endif
 
 bool panel_control_adjust_curve(int step)
 {
@@ -424,8 +456,10 @@ void panel_control_broker_stopped(void)
     memset(&curve_edit, 0, sizeof(curve_edit));
     tank_failed = false;
     function_change.active = false;
-    if (request.phase != CV_IDLE)
+    if (request.phase != CV_IDLE) {
         snprintf(request.message, sizeof(request.message), "Request cancelled; broker stopped");
+        finish_startup_offset(request.message);
+    }
     request.phase = CV_IDLE;
     pthread_mutex_unlock(&mutex);
 }
@@ -448,6 +482,7 @@ static void prepare_curve_request(const panel_hm_snapshot_t *view)
         (request.phase != CV_IDLE && request.action != PANEL_CV_SHIFT)) return;
     /* A settled new user edit supersedes an older curve request. Do not wait
      * for old feedback or let it replace the final requested value. */
+    finish_startup_offset("Superseded by a manual curve edit");
     request.phase = CV_IDLE;
     if (queue_request(PANEL_CV_SHIFT, curve_edit.desired, view, true, false))
         curve_edit.pending = false;
@@ -905,7 +940,9 @@ void panel_control_broker_tick(void)
         cancel_reason = "Request cancelled; automatic CV conditions changed";
         cycle.attempted = CYCLE_NONE;
     }
-    if (!cancel_reason && request.action == PANEL_CV_SHIFT) {
+    if (!cancel_reason && request.startup_offset && !view.curve_correction.known)
+        cancel_reason = "Request cancelled; curve correction unavailable";
+    if (!cancel_reason && request.action == PANEL_CV_SHIFT && !request.startup_offset) {
         panel_room_control_input_t room;
         panel_room_control_input(&room);
         /* The master revalidates the target before dispatch. Once handed off,
@@ -968,6 +1005,7 @@ void panel_control_broker_tick(void)
             snprintf(request.message, sizeof(request.message), "Request unconfirmed; check pump status");
         }
     }
+    if (request.phase == CV_IDLE) finish_startup_offset(request.message);
     if (!curve_edit.pending && request.phase == CV_IDLE) curve_edit.known = false;
     pthread_mutex_unlock(&mutex);
 }

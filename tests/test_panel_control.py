@@ -52,6 +52,8 @@ int main(void) {
         if (sscanf(line, "goal %d", &value) == 1) ok = panel_tank_goal_set(value);
         if (sscanf(line, "master %d", &value) == 1) panel_master_test_allowed = value != 0;
         if (sscanf(line, "curve %d", &value) == 1) ok = panel_control_adjust_curve(value);
+        if (sscanf(line, "auto %d", &value) == 1) panel_room_set_curve_auto(value != 0);
+        if (sscanf(line, "offset %d", &value) == 1) ok = panel_control_startup_offset(value);
         char topic[128];
         if (sscanf(line, "room %127s", topic) == 1) ok = panel_room_select(topic);
         if (sscanf(line, "listen %127s", topic) == 1) ok = panel_target_select(topic);
@@ -96,7 +98,7 @@ class ControlTest(unittest.TestCase):
         component = DESKTOP / "_deps/desktop_mosquitto-src"
         subprocess.run([
             *shlex.split(os.environ.get("HOST_CC", "cc")), "-std=c99", "-pthread",
-            "-Wall", "-Wextra", "-Werror", f"-DPANEL_MQTT_PORT={cls.port}",
+            "-Wall", "-Wextra", "-Werror", "-DPANEL_DESKTOP", f"-DPANEL_MQTT_PORT={cls.port}",
             "-I", str(ROOT / "main"), "-I", str(component / "port/include"),
             "-I", str(component / "mosquitto/include"),
             "-I", str(ROOT / "targets/desktop/mosquitto/compat"), str(source),
@@ -418,6 +420,55 @@ class ControlTest(unittest.TestCase):
         self.client.publish("sensors/test_room/target_temperature", "20", qos=1).wait_for_publish(3)
         self.wait(lambda state: not state["inputs_known"])
         self.assert_no_commands()
+
+    def test_desktop_startup_offset_leaves_auto_enabled(self):
+        self.command("auto 1")
+        self.command("master 0")
+        self.assertFalse(self.command("curve 1")["ok"])
+        self.assertTrue(self.command("offset 5")["ok"])
+        message = self.messages.get(timeout=3)
+        self.assertEqual((message.topic, message.payload, message.retain),
+                         ("panel_test/commands/SetZ1HeatRequestTemperature", b"5", False))
+        self.feedback("Z1_Heat_Request_Temp", "5")
+        self.wait(lambda state: not state["busy"] and "Confirmed" in state["message"])
+        self.assertFalse(self.command("curve -1")["ok"])
+        self.assertTrue(self.command("offset 5")["ok"])
+        self.assertIn("Already set", self.command()["message"])
+        with self.assertRaises(queue.Empty):
+            self.messages.get(timeout=.4)
+
+    def test_desktop_offset_is_base_for_early_button_press(self):
+        state = self.command("offset 2")
+        self.assertTrue(state["ok"] and state["curve_pending"])
+        self.assertEqual(state["curve_target"], 2)
+        self.assertEqual(self.messages.get(timeout=3).payload, b"2")
+        state = self.command("curve 1")
+        self.assertTrue(state["ok"])
+        self.assertEqual(state["curve_target"], 3)
+        self.assertEqual(self.messages.get(timeout=3).payload, b"3")
+        self.feedback("Z1_Heat_Request_Temp", "2")
+        self.assertEqual(self.command()["curve_target"], 3)
+        self.feedback("Z1_Heat_Request_Temp", "3")
+        self.wait(lambda state: not state["busy"])
+
+    def test_desktop_offset_reports_disconnect_once(self):
+        self.assertTrue(self.command("offset -5")["ok"])
+        self.assertEqual(self.messages.get(timeout=3).payload, b"-5")
+        state = self.command("stop")
+        self.assertFalse(state["busy"] or state["curve_pending"])
+        self.log.seek(0)
+        self.assertEqual(self.log.read().count("Startup offset -5 K: Request cancelled; broker stopped"), 1)
+
+    def test_desktop_offset_guards(self):
+        for value in [-6, 6]:
+            self.assertFalse(self.command(f"offset {value}")["ok"])
+        self.feedback("Heating_Mode", "1")
+        self.assertFalse(self.command("offset -5")["ok"])
+        self.feedback("Heating_Mode", "0")
+        self.feedback("Z1_Sensor_Settings", "2")
+        self.assertFalse(self.command("offset -5")["ok"])
+        with self.assertRaises(queue.Empty):
+            self.messages.get(timeout=.4)
 
     def test_curve_burst_accumulates_and_sends_only_final_followup(self):
         self.assertTrue(self.command("curve 1")["ok"])

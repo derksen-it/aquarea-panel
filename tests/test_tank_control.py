@@ -235,7 +235,8 @@ static void flow_case(const char *name) {
     feedback("Compressor_Freq","30"); tick();
     if (!strcmp(name,"curve_flow_night")) {
         feedback("Compressor_Freq","0"); tick(); assert(sends==1);
-        now_ms+=300000; tick(); expect(1,shift,2);
+        now_ms+=300000; tick(); assert(sends==1);
+        now_ms+=1500000; tick(); expect(1,shift,2);
         confirm(); tick(); assert(minimum().tenths==324);
         return;
     }
@@ -272,6 +273,38 @@ static void curve_case(const char *name) {
     tick(); assert(!sends && !panel_control_adjust_curve(1));
     if (!strncmp(name, "curve_flow_", 11)) { flow_case(name); return; }
     const uint64_t interval = 300000, warmup = 1800000;
+    if (!strcmp(name,"curve_compressor_heat") || !strcmp(name,"curve_compressor_both")) {
+        if (!strcmp(name,"curve_compressor_heat")) feedback("Operating_Mode_State","0");
+        feedback("Compressor_Freq","0");
+        feedback("Compressor_Freq","24");
+        now_ms+=interval; tick(); assert(!sends);
+        room_reading("20.0"); tick(); expect(0,shift,-1); confirm();
+        room_reading("19.8");
+        // A second restart extends the wait, a speed change does not.
+        feedback("Compressor_Freq","0"); feedback("Compressor_Freq","15");
+        uint64_t restarted=now_ms;
+        now_ms+=interval; feedback("Compressor_Freq","32"); tick(); assert(sends==1);
+        now_ms=restarted+warmup-1; tick(); assert(sends==1);
+        ++now_ms; tick(); expect(1,shift,0);
+        return;
+    }
+    if (!strcmp(name,"curve_compressor_dispatch")) {
+        now_ms+=interval; tick(); expect(0,shift,1);
+        feedback("Compressor_Freq","0"); feedback("Compressor_Freq","1");
+        panel_hm_snapshot_t view; panel_heishamon_snapshot(now_ms,&view);
+        assert(!panel_control_validate_curve_shift(&view,1));
+        return;
+    }
+    if (!strcmp(name,"curve_compressor_replay")) {
+        const char *topic="pump/main/Compressor_Freq";
+        feedback("Compressor_Freq","0");
+        assert(panel_heishamon_receive_mqtt(topic,"31",2,now_ms,true));
+        assert(panel_heishamon_receive_mqtt(topic,"0",1,now_ms,true));
+        feedback("Compressor_Freq","23");
+        feedback("Compressor_Freq","bad"); feedback("Compressor_Freq","15");
+        now_ms+=interval; tick(); expect(0,shift,1);
+        return;
+    }
     if (!strcmp(name,"curve_missed_restart")) {
         const char *topic="heisha_panel/pump/cv_warmup_until";
         const uint64_t utc=1735689600000ULL;
@@ -768,7 +801,10 @@ int main(int argc, char **argv) {
     feedback("Operating_Mode_State",!strncmp(scenario,"curve_",6) ? "4" : "3");
     feedback("DHW_Temp","54"); feedback("DHW_Target_Temp","55");
     feedback("DHW_Heat_Delta","-8"); feedback("Heatpump_State","1"); feedback("Defrosting_State","0");
-    feedback("ThreeWay_Valve_State","0"); feedback("Compressor_Freq","0"); tick(); assert(sends==0);
+    feedback("ThreeWay_Valve_State","0");
+    // Curve scenarios start with an already running compressor, not a restart.
+    if (strncmp(scenario,"curve_",6)) feedback("Compressor_Freq","0");
+    tick(); assert(sends==0);
     if (!strncmp(scenario, "target_retry", 12)) {
         const char *topic = "sensors/room/target_temperature";
         assert(panel_target_select(topic));
@@ -978,6 +1014,7 @@ int main(int argc, char **argv) {
 }
 '''
 SCENARIOS = ("dispatch_manual", "reconnect_running", "reconnect_paused",
+             "curve_compressor_heat", "curve_compressor_both", "curve_compressor_dispatch", "curve_compressor_replay",
              "target_retry", "target_retry_newer", "target_retry_incoming",
              "curve_missed_restart", "curve_rejoin_warmup", "curve_shared_warmup", "curve_warmup", "curve_warmup_dispatch", "curve_restart_full_range", "curve_retry_start", "curve_retry_stop", "curve_retry_restore",
              "curve_table", "curve_cycle_power", "curve_cycle_mode", "curve_cycle_floor",

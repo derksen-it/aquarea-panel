@@ -1030,6 +1030,14 @@ class ServiceTests(unittest.TestCase):
         self.feedback(observer, "main/Operating_Mode_State", "4")
         deadline = events.get(timeout=3).payload
         self.assertTrue(started + 1800000 <= int(deadline) <= int(time.time()*1000) + 1800001)
+        # A compressor restart extends the same retained wait even with Auto off.
+        self.feedback(observer, "main/Compressor_Freq", "0")
+        previous = int(deadline)
+        started = int(time.time()*1000)
+        self.feedback(observer, "main/Compressor_Freq", "27")
+        deadline = events.get(timeout=3).payload
+        self.assertGreater(int(deadline), previous)
+        self.assertTrue(started + 1800000 <= int(deadline) <= int(time.time()*1000) + 1800001)
         _, replay = self.connect(port, topic)
         message = replay.get(timeout=3)
         self.assertTrue(message.retain)

@@ -18,6 +18,10 @@ typedef struct {
 void panel_control_set_tank_control(bool enabled);
 bool panel_control_set_function(bool tank, bool enabled);
 bool panel_control_request(panel_cv_action_t action, int value);
+#ifdef PANEL_DESKTOP
+/* Return true once the absolute startup offset is queued or already set. */
+bool panel_control_startup_offset(int value);
+#endif
 /* Relative edits accumulate against the latest requested value, not old feedback. */
 bool panel_control_adjust_curve(int step);
 #define PANEL_TANK_TARGET_DEFAULT 55
