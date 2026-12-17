@@ -1,3 +1,4 @@
+#include "panel_psram.h"
 #include "panel_wifi.h"
 
 #include "panel_wifi_setup.h"
@@ -113,7 +114,7 @@ bool panel_wifi_connect(const char *ssid, const char *password)
 
 static void scan_networks(void)
 {
-    static wifi_ap_record_t records[32];
+    static PANEL_EXTERNAL_BSS wifi_ap_record_t records[32];
     uint16_t count = sizeof(records) / sizeof(records[0]);
     esp_err_t result = esp_wifi_scan_start(NULL, true);
     if (result == ESP_OK) {

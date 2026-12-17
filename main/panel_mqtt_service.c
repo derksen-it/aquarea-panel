@@ -1,4 +1,5 @@
 #define _POSIX_C_SOURCE 200809L
+#include "panel_psram.h"
 #include "panel_mqtt_service.h"
 #include "panel_mqtt_broker.h"
 #include "panel_mqtt_client.h"
@@ -96,6 +97,9 @@ static void run_internal(void)
 #ifdef ESP_PLATFORM
     esp_pthread_cfg_t config = esp_pthread_get_default_config();
     config.stack_size = 12288;
+#ifdef CONFIG_HEISHA_S3_EXTERNAL_STACKS
+    config.stack_alloc_caps = PANEL_STACK_CAPS;
+#endif
     config.prio = 3;
     config.thread_name = "panel_broker";
     if (esp_pthread_set_cfg(&config) != ESP_OK) return;

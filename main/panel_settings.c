@@ -1,4 +1,5 @@
 #define _POSIX_C_SOURCE 200809L
+#include "panel_psram.h"
 #include "panel_settings.h"
 #include "panel_control.h"
 #include "panel_settings_platform.h"
@@ -129,7 +130,7 @@ static pthread_mutex_t sync_mutex = PTHREAD_MUTEX_INITIALIZER;
 static char sync_root[PANEL_HEISHAMON_PREFIX_MAX + 20];
 static uint64_t seed_after, retry_after;
 static bool waiting_for_replay;
-static struct preference_state {
+static PANEL_EXTERNAL_BSS struct preference_state {
     char value[PANEL_ROOM_TOPIC_MAX + 1]; /* Normalized storage format, integer tenths for temperatures. */
     bool received, pending, dirty;
 } prefs[PREF_COUNT];
@@ -1210,6 +1211,9 @@ bool panel_settings_start(void)
 #ifdef ESP_PLATFORM
     esp_pthread_cfg_t config = esp_pthread_get_default_config();
     config.stack_size = 16384;
+#ifdef CONFIG_HEISHA_S3_EXTERNAL_STACKS
+    config.stack_alloc_caps = PANEL_STACK_CAPS;
+#endif
     config.prio = 3;
     config.thread_name = "panel_settings";
     if (esp_pthread_set_cfg(&config) != ESP_OK) return false;

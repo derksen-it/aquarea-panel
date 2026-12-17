@@ -218,6 +218,32 @@ This installs the matching application, bootloader, and partition table, then
 shows the device logs. Flashing replaces the existing firmware. Exit the log
 monitor with **Ctrl+]**.
 
+### S3 memory diagnostics over USB
+
+Open the S3 serial monitor at 115200 baud and filter for `panel_memory`.
+The main task reports its stack margin before it exits. After startup checks
+pass, the S3 logs a snapshot every minute. All sizes are in bytes.
+
+- The internal and PSRAM lines cover byte-addressable heaps. They show
+  current free and allocated space, the largest contiguous free block and
+  the sum of the individual heap regions' minimum free sizes since boot.
+  Those minima can occur at different times. Allocated space excludes static
+  storage and PSRAM reserved for code and read-only data.
+- Each periodic task line shows its name, ID and stack location.
+  `stack_min_free` is the
+  smallest unused stack space observed during that task's lifetime. A value
+  near zero warrants investigation under load.
+
+The supervisor uses temporary PSRAM for the task list. If the allocation
+fails, heap statistics still appear and the next report retries automatically.
+
+The S3 keeps room and target models, UI snapshots, selection lists, the
+Wi-Fi scan buffer and preference data in PSRAM. ESP-IDF also places eligible
+network and Bluetooth buffers there. With both instructions and read-only
+data in PSRAM, the LVGL task, settings worker and internal broker use PSRAM
+stacks. This preserves internal RAM for DMA, radio tasks and OTA without
+reducing stack sizes. The broker task runs only in internal broker mode.
+
 ## Set up Wi-Fi on the panel
 
 On first start, the S3 and P4 guide you through three steps before opening

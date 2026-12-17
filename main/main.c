@@ -1,4 +1,5 @@
 // Shared thermostat interface, MQTT and OTA on both firmware profiles.
+#include "panel_psram.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "esp_log.h"
@@ -29,7 +30,13 @@ void app_main(void)
         ESP_LOGE("main", "Invalid HeishaMon settings; using default prefix and expiry");
     }
     panel_settings_init();
+#ifdef CONFIG_HEISHA_S3_EXTERNAL_STACKS
+    bsp_display_cfg_t display = {.lvgl_port_cfg = ESP_LVGL_PORT_INIT_CONFIG()};
+    display.lvgl_port_cfg.task_stack_caps = PANEL_STACK_CAPS;
+    ESP_ERROR_CHECK(bsp_display_start_with_config(&display) != NULL ? ESP_OK : ESP_FAIL);
+#else
     ESP_ERROR_CHECK(bsp_display_start() != NULL ? ESP_OK : ESP_FAIL);
+#endif
     ESP_ERROR_CHECK(bsp_display_backlight_on());
     ESP_ERROR_CHECK(bsp_display_brightness_set(50));
 
@@ -51,5 +58,9 @@ void app_main(void)
     }
 #if CONFIG_HEISHA_OTA_ENABLED
     ESP_ERROR_CHECK(panel_ota_start());
+#endif
+#if CONFIG_IDF_TARGET_ESP32S3
+    ESP_LOGI("panel_memory", "task=main stack_min_free=%zu bytes",
+             uxTaskGetStackHighWaterMark(NULL) * sizeof(StackType_t));
 #endif
 }

@@ -1,6 +1,7 @@
 #ifndef ESP_PLATFORM
 #define _POSIX_C_SOURCE 200809L
 #endif
+#include "panel_psram.h"
 #include "panel_gui.h"
 #if defined(ESP_PLATFORM) || defined(PANEL_WIFI_UI_TEST)
 #define PANEL_RADIO_UI
@@ -64,12 +65,12 @@ static struct {
     int value;
 } cv_buttons[18];
 static unsigned cv_button_count;
-static char sensor_options[PANEL_ROOM_DISCOVERY_MAX + 2][PANEL_ROOM_TOPIC_MAX + 1];
+static PANEL_EXTERNAL_BSS char sensor_options[PANEL_ROOM_DISCOVERY_MAX + 2][PANEL_ROOM_TOPIC_MAX + 1];
 static size_t sensor_option_count;
-static char target_options[PANEL_ROOM_SENSOR_MAX + 2][PANEL_ROOM_TOPIC_MAX + 1];
+static PANEL_EXTERNAL_BSS char target_options[PANEL_ROOM_SENSOR_MAX + 2][PANEL_ROOM_TOPIC_MAX + 1];
 static size_t target_option_count;
 /* GUI-thread scratch buffers keep discovery off the firmware task stack. */
-static panel_room_snapshot_t room_view, target_view;
+static PANEL_EXTERNAL_BSS panel_room_snapshot_t room_view, target_view;
 
 static void meter_details(char *text, size_t capacity, const panel_meter_t *meter)
 {
@@ -103,7 +104,7 @@ static void refresh_topic_options(lv_obj_t *dropdown, const panel_room_snapshot_
 {
     if (!dropdown || lv_dropdown_is_open(dropdown)) return;
     const char *pending = view->selected;
-    static char options[(PANEL_ROOM_DISCOVERY_MAX + 2) * (PANEL_ROOM_TOPIC_MAX + 2)];
+    static PANEL_EXTERNAL_BSS char options[(PANEL_ROOM_DISCOVERY_MAX + 2) * (PANEL_ROOM_TOPIC_MAX + 2)];
     strcpy(options, "None");
     (*count) = 1;
     entries[0][0] = 0;
@@ -976,7 +977,7 @@ typedef struct {
     lv_obj_t *share, *use, *reading;
 } meter_row_t;
 /* Discovered meters plus saved permissions and a selected, missing meter. */
-static meter_row_t ble_rows[2 * PANEL_ROOM_SENSOR_MAX + 1];
+static PANEL_EXTERNAL_BSS meter_row_t ble_rows[2 * PANEL_ROOM_SENSOR_MAX + 1];
 static size_t ble_count;
 
 static void close_bluetooth(lv_event_t *event)
@@ -1060,7 +1061,7 @@ static void refresh_bluetooth(void)
     if (!ble_overlay) return;
     panel_meter_sharing_t sharing;
     panel_room_meter_sharing(&sharing);
-    static visible_meter_t meters[2 * PANEL_ROOM_SENSOR_MAX + 1];
+    static PANEL_EXTERNAL_BSS visible_meter_t meters[2 * PANEL_ROOM_SENSOR_MAX + 1];
     memset(meters, 0, sizeof(meters));
     size_t count = 0;
     for (size_t i = 0; i < room_view.count; ++i) {
@@ -1130,7 +1131,7 @@ static void open_bluetooth(lv_event_t *event)
 
 static lv_obj_t *wifi_overlay, *wifi_list, *wifi_name, *wifi_password, *wifi_keyboard;
 static lv_obj_t *wifi_status, *wifi_note, *wifi_keys;
-static panel_wifi_view_t wifi_view;
+static PANEL_EXTERNAL_BSS panel_wifi_view_t wifi_view;
 static unsigned displayed_scan;
 
 static void setup_host(void);

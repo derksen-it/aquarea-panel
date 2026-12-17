@@ -1,6 +1,7 @@
 #ifndef ESP_PLATFORM
 #define _POSIX_C_SOURCE 200809L
 #endif
+#include "panel_psram.h"
 #include "panel_time.h"
 #include "panel_heishamon.h"
 
@@ -31,7 +32,7 @@ static struct { panel_tank_goal_t value; bool publish, dirty, published_this_ses
 static pthread_mutex_t mutex = PTHREAD_MUTEX_INITIALIZER;
 static char prefix[PANEL_HEISHAMON_PREFIX_MAX + 1] = PANEL_HEISHAMON_DEFAULT_PREFIX;
 static uint64_t stale_ms = PANEL_HEISHAMON_DEFAULT_STALE_MS;
-static struct {
+static PANEL_EXTERNAL_BSS struct {
     panel_hm_reading_t fields[PANEL_HM_FIELD_COUNT];
     panel_hm_counter_reading_t counters[PANEL_HM_COUNTER_COUNT];
     bool offline, unavailable, extra_seen, legacy_seen, error_known, power_epoch_known;
@@ -168,7 +169,7 @@ static bool number(const char *text, float minimum, float maximum, bool integer,
     return true;
 }
 
-static panel_room_snapshot_t room_model, target_model;
+static PANEL_EXTERNAL_BSS panel_room_snapshot_t room_model, target_model;
 static panel_hm_reading_t local_room_target;
 static uint64_t room_control_revision;
 static bool target_pending;

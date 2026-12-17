@@ -11,6 +11,8 @@ list(APPEND heisha_sources "${heisha_main}/panel_switchbot.c" "${heisha_main}/pa
 list(APPEND heisha_requires bt)
 if(IDF_TARGET STREQUAL "esp32p4")
     list(APPEND heisha_requires esp_hosted)
+elseif(IDF_TARGET STREQUAL "esp32s3")
+    list(APPEND heisha_sources "${heisha_main}/panel_memory.c")
 endif()
 set(heisha_embedded "")
 

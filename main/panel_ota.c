@@ -19,6 +19,7 @@
 #include "sdkconfig.h"
 
 #if CONFIG_IDF_TARGET_ESP32S3
+#include "panel_memory.h"
 #define PANEL_OTA_CHIP_ID ESP_CHIP_ID_ESP32S3
 #define PANEL_OTA_FILENAME "heisha_panel_s3.bin"
 #elif CONFIG_IDF_TARGET_ESP32P4
@@ -256,6 +257,9 @@ static void supervisor(void *argument)
     const uint64_t started = now_ms(NULL);
     uint64_t last_gui = started, next_notice = started + 60000;
     unsigned previous_ticks = atomic_load(&gui_ticks);
+#if CONFIG_IDF_TARGET_ESP32S3
+    uint64_t next_memory_log = 0;
+#endif
     bool boot_confirmed = false;
     for (;;) {
         const uint64_t now = now_ms(NULL);
@@ -298,6 +302,12 @@ static void supervisor(void *argument)
             ESP_LOGW(TAG, "Firmware not yet confirmed; waiting for GUI/Wi-Fi. A reset will roll back pending OTA firmware.");
             next_notice = now + 60000;
         }
+#if CONFIG_IDF_TARGET_ESP32S3
+        if (boot_confirmed && now >= next_memory_log) {
+            panel_memory_log();
+            next_memory_log = now + 60000;
+        }
+#endif
         vTaskDelay(pdMS_TO_TICKS(1000));
     }
 
