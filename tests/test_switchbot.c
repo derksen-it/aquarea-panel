@@ -147,5 +147,25 @@ int main(void)
     assert(panel_heishamon_receive_mqtt(topic, "10", 2, now + 71000, true));
     panel_room_control_input(&control);
     assert(control.temperature.known && fabsf(control.temperature.value - 21.7f) < .001f);
+    // A weak meter may only deliver the manufacturer advertisement.
+    uint8_t adv[] = {2,1,6, 14,0xff,0x69,9,0xaa,0xbb,0xcc,0xdd,0xee,0xff,0x53,0x0f,0,0x93,50};
+    now += 80000;
+    panel_room_set_meter_sharing(NULL);
+    assert(panel_room_select(""));
+    assert(!panel_switchbot_report(mac, -89, adv, sizeof(adv), now));
+    assert(panel_room_select(topic));
+    assert(!panel_switchbot_report(other, -89, adv, sizeof(adv), now));
+    adv[7] ^= 1;
+    assert(!panel_switchbot_report(mac, -89, adv, sizeof(adv), now));
+    adv[7] ^= 1;
+    assert(panel_switchbot_report(mac, -89, adv, sizeof(adv), now));
+    panel_room_snapshot(now, &room);
+    assert(room.temperature.known && room.temperature.value == 19);
+    for (size_t i = 0; i < room.count; ++i)
+        if (!strcmp(room.sensors[i].topic, topic))
+            assert(room.sensors[i].meter.battery == PANEL_BATTERY_UNKNOWN);
+    assert(!panel_switchbot_report(mac, -89, report + 19, 7, now + 2001));
+    panel_room_snapshot(now + 60000, &room);
+    assert(!room.temperature.known);
     puts("SwitchBot Meter Plus decoding, sensor identity, control freshness and MQTT forwarding passed.");
 }

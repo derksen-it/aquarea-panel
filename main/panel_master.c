@@ -30,7 +30,7 @@ static struct {
 static pthread_mutex_t mutex = PTHREAD_MUTEX_INITIALIZER;
 static panel_master_snapshot_t state;
 static char master_topic[160], fixed_id[24], online[48], offline[48];
-static bool initialized, first_claim = true, lease_started, pending, pending_tank;
+static bool initialized, first_claim = true, lease_started, lease_revoked, pending, pending_tank;
 static char pending_topic[160], pending_payload[4];
 static int pending_mode, pending_power, pending_zone_target, pending_sensor;
 static bool pending_power_known, pending_zone, pending_switch;
@@ -164,9 +164,13 @@ void panel_master_receive(const char *topic, const void *payload, size_t length,
         last_owner_ms = panel_now_ms();
         /* Observation never grants authority. A broker-acknowledged ownership
          * connection is the only way to become master. */
-    } else if (valid && is_offline && !memcmp(state.owner, id, 32)) {
-        state.owner[0] = 0;
-        if (!memcmp(state.self, id, 32)) authority(false);
+    } else if (valid && is_offline && !retained) {
+        if (!memcmp(state.owner, id, 32)) state.owner[0] = 0;
+        if (state.master && !memcmp(state.self, id, 32)) {
+            // The will can arrive before the ownership socket reports disconnection.
+            lease_revoked = true;
+            authority(false);
+        }
     }
     pthread_mutex_unlock(&mutex);
 }
@@ -268,6 +272,7 @@ void panel_master_stop(void)
 {
     pthread_mutex_lock(&mutex);
     authority(false);
+    lease_revoked = false;
     pending = false;
     if (!strcmp(state.owner, state.self)) state.owner[0] = 0;
     last_owner_ms = panel_now_ms();
@@ -306,6 +311,11 @@ void panel_master_tick(const char *host, int port)
     }
     if (!panel_mqtt_lease_ready()) return;
     pthread_mutex_lock(&mutex);
+    if (lease_revoked) {
+        pthread_mutex_unlock(&mutex);
+        panel_master_stop();
+        return;
+    }
     /* Ownership follows the broker connection, never the arrival order of
      * announcements on the independent telemetry connection. */
     authority(true);

@@ -608,6 +608,11 @@ int main(int argc, char **argv)
         lv_timer_handler();
         screenshot(display, path);
     }
+    panel_meter_t advertisement = {217, 46, PANEL_BATTERY_UNKNOWN, -86};
+    assert(panel_room_meter_receive(meter_topic, &advertisement, panel_now_ms()));
+    typing_time += 1100;
+    lv_timer_handler();
+    assert(find_text(local_row, "21.7 °C   RH 46%  Bat --  -86 dBm"));
     uint64_t radio_time = panel_now_ms();
     assert(panel_heishamon_receive_mqtt(meter_topic, "18.5", 4, radio_time + 11000, false));
     typing_time += 1100;

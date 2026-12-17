@@ -614,12 +614,26 @@ Heat + Tank mode. Corrections pause during tank heating and defrost.
 
 The master waits five minutes before the first automatic step and at least
 five minutes between steps. Each step changes the reported shift by 1 K.
+For 30 minutes after the panel sees space heating switch from off to on,
+Auto can lower the shift but cannot raise it. This applies to both manual
+and automatic starts. The saved shift is still restored before an automatic
+restart.
+
+The master shares the end of this wait as a retained UTC timestamp in
+milliseconds on `heisha_panel/<prefix>/cv_warmup_until`. A new master
+uses the remaining time. The master clears the topic when heating stops
+or the wait ends. A panel that starts with heating already on and no shared
+deadline follows the usual five-minute interval. Sharing requires a
+synchronized clock. A locally observed start always starts the timer,
+even while the clock is synchronizing.
+
 While space heating is enabled, the master uses the following rules.
 
-| Room temperature | Direction before applying the learned water minimum |
+| Room temperature | Automatic action |
 | --- | --- |
-| Below target | Increase toward +5 K |
-| At target | Hold the current shift |
+| Rising to or below target | Decrease once toward −5 K |
+| Below target with no pending rise | Increase toward +5 K after the 30-minute wait |
+| At target with no pending rise | Hold the current shift |
 | Above target by up to and including the margin | Decrease toward −5 K |
 | Above target by more than the margin | Stop space heating without waiting for the next step |
 
@@ -632,56 +646,36 @@ After the pump confirms the stop, the panel saves the last confirmed shift
 for that room target. Higher targets always have equal or higher saved shifts.
 Saving a shift adjusts only conflicting entries. All targets start at 0 K.
 
-Before restarting, the master restores the shift for the **current** target,
-raised if necessary to meet the learned water minimum within the +5 K limit.
-This one adjustment can exceed 1 K. The master waits for pump feedback before
-enabling heating. If you change the target while a shift is on its way,
-the panel waits for confirmation and checks the new target before restarting.
-If confirmation never arrives, heating stays off. Check the pump status
-before turning heating on manually. Regular steps resume after five minutes.
+While Auto is on, the current master resumes space heating when the room
+reaches the restart threshold, including after a manual CV stop, a reboot,
+a reconnect or a master change. **Turn Auto off to keep CV off manually.**
+Saved shifts survive restarts.
 
-Only the master that stopped heating can restart it in the same MQTT session.
-A manual CV override, a change in pump power or mode, disabling Auto, a panel
-restart, a disconnect or a master change cancels that permission. If heating
-remains off, turn it on manually. Saved shifts survive restarts.
+Before restarting, the master checks live pump feedback and restores the
+shift for the **current** target. This
+adjustment can exceed 1 K.
 
-For example, if the room reaches its target with a shift of +3 K, the
-panel leaves it at +3 K for as long as the measured temperature equals
-the target. This hold also applies when the learned water minimum changes.
-Once the room temperature differs from the target, the panel can take
-one step if at least five minutes have passed since the previous step.
+If a switch or restore request goes unconfirmed, the master checks demand
+and the reported pump state again. It can repeat the same request after
+30 seconds. Only fresh feedback confirms a change. The master verifies the
+current shift before enabling heating. After a restart, decreases can resume after five minutes and increases
+after 30 minutes. Each step uses the last reported correction.
+
+For example, with a 20 °C target, a rise from 18.0 to 18.1 °C changes
+the next step from +1 K to −1 K. If five minutes have already passed,
+the master can take that step immediately. Otherwise it remembers the rise
+until the interval ends. Equal readings keep it pending. Further rises
+before the step count as one, and a drop cancels it. After that step, a
+steady reading below target calls for +1 K at the next interval.
+
 The master uses live MQTT feedback and never sends catch-up steps.
 A new master waits five minutes before its first step. The same rules apply
 day and night.
 
 **Learned flow minimum** in **Heat pump details → Water temperatures** shows
-one minimum water target for all outdoor temperatures. It starts at `--`.
-With Auto on, the master learns this minimum day and night. For example,
-with a 30 °C base water target and a 28 °C minimum, the panel stops lowering
-the shift at −2 K. Only when the room is exactly 0.2 °C above target
-may the shift continue down to −5 K by 1 K every five minutes. The panel compares
-the unrounded reading and keeps the saved minimum. With the default margin
-and a 20 °C target, the minimum applies at 20.19 °C, the exception applies
-at 20.20 °C and heating stops at 20.21 °C. The stop margin takes priority.
-When the minimum applies again and the room is off target, the panel raises
-a shift below the minimum by 1 K every five minutes until it catches up.
-
-- When space heating changes to Idle below the room target, the panel checks
-  whether the outlet is at least 1 °C above the reported water target.
-  It skips stops where the target changed at the same time. An overshoot
-  suggests why the compressor stopped, but cannot prove the cause. The first
-  qualifying stop sets the minimum to that target plus 1 °C. Subsequent
-  qualifying stops raise the minimum by 1 °C. A stop alone has no effect.
-- After three continuous hours of space heating with the minimum limiting
-  the target and the room temperature steady or rising, the panel tries
-  1 °C lower. It needs a valid clock and waits at least 24 hours between
-  decreases, including across restarts.
-- The panel reads the four Zone 1 curve points and the outdoor temperature.
-  It rounds the required shift up to a whole K. The pump may round its
-  water target differently. If the +5 K limit prevents reaching the minimum,
-  the panel pauses the three-hour trial.
-  If a learned minimum exists and the curve is unavailable, automatic
-  shift commands wait for valid readings.
+the saved value or `--` if none exists. Desktop, Android, P4 and S3 still
+synchronize this value. Learning and applying the minimum are temporarily
+disabled on all four platforms, including when heating restarts.
 
 Turn Auto off to use **−1 K** and **+1 K** again. The last offset is kept.
 Manual adjustment stays available during pending requests, within the -5 to +5 K
@@ -841,13 +835,19 @@ the profile defaults to P4 for existing scripts. This command uploads the existi
 firmware; it does not build it. If an upload is interrupted, reconnect and check
 the firmware version before trying again.
 
-### Automatic S3 and P4 updates with GitHub Actions
+### Automatic Android, S3 and P4 updates with GitHub Actions
 
-On a push to `main` or a manual run on `main`, the self-hosted Linux runner
-updates the S3 and P4 one at a time after the desktop tests and both firmware
-builds succeed. The Android tablet can be offline. Each panel receives its
-own application from the same workflow run. If one panel is offline, the
-workflow still attempts the other update.
+Pushes and manual runs on `main` run desktop tests and build both panel
+firmware images. To deploy a commit already on `main`, push a release tag
+in the form `vMAJOR.MINOR.PATCH` (for example, `v0.2.0`) or select that tag
+for a manual run.
+
+The self-hosted Linux runner verifies that the tag points to the checked-out
+commit and that the commit belongs to the history of `main`. Once the desktop
+tests and both firmware builds pass, the runner builds, installs and launches
+the Android app and updates the S3 and P4 one at a time. An offline tablet
+does not block panel updates. If one panel is offline, the workflow still
+attempts the other update.
 
 On the runner, put each panel's IPv4 address on one line in its own file.
 

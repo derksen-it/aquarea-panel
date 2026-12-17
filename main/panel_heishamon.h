@@ -86,6 +86,7 @@ typedef struct {
     /* MQTT command lifetime: configure, explicit Offline or broker loss.
      * Repeated Online and HTTP resets do not change this generation. */
     uint64_t mqtt_generation, function_revision;
+    bool cv_warming_up;
     panel_hm_reading_t fields[PANEL_HM_FIELD_COUNT];
     panel_hm_counter_reading_t counters[PANEL_HM_COUNTER_COUNT];
     panel_hm_power_source_t power_source;
@@ -108,6 +109,9 @@ static inline bool panel_heishamon_receive(const char *topic, const void *payloa
 }
 void panel_heishamon_snapshot(uint64_t now_ms, panel_hm_snapshot_t *snapshot);
 void panel_heishamon_transport_lost(void);
+/* Resolve retained UTC time to a local monotonic deadline on every panel.
+ * A zero output clears the retained timer. Only the master publishes it. */
+bool panel_cv_warmup_sync(uint64_t now_ms, uint64_t utc_ms, uint64_t *deadline);
 
 /* External room sensors: one topic level, bounded latest values, no history.
  * Ordinary MQTT sensors may report only changes. Meter Plus broadcasts expire. */
@@ -176,7 +180,7 @@ bool panel_flow_min_take_update(panel_flow_min_t *value);
 bool panel_flow_min_learn(panel_flow_min_t previous, panel_flow_min_t value);
 void panel_offsets_restore(const panel_curve_table_t *table);
 bool panel_offsets_take_update(panel_curve_table_t *table);
-void panel_offsets_remember(int target_tenths, int offset);
+void panel_room_confirm_auto_stop(int target_tenths, int offset);
 void panel_curve_wait_for_sync(bool waiting);
 void panel_room_set_powerful_stop(int tenths);
 void panel_room_set_powerful_threshold(int tenths);
@@ -185,6 +189,7 @@ void panel_target_restore_local(int tenths, bool known);
 typedef struct {
     panel_hm_reading_t temperature, target;
     uint64_t configuration_revision;
+    uint64_t room_rise;  // A live rise pending one automatic step, zero otherwise.
     /* Nonzero only for a qualifying target edit, never a room reading alone. */
     uint64_t powerful_edit;
     int powerful_stop_tenths, cv_margin_tenths;
@@ -195,7 +200,8 @@ typedef struct {
 } panel_room_control_input_t;
 /* Atomic, compact view of the same selected room and effective UI target. */
 void panel_room_control_input(panel_room_control_input_t *input);
-/* Only incoming MQTT feedback can confirm a command, never cached HTTP data. */
+void panel_room_clear_rise(uint64_t rise);
+/* Only live MQTT feedback can confirm a command. HTTP and retained replay return revision zero. */
 uint64_t panel_heishamon_mqtt_revision(panel_hm_field_t field, int expected, bool *matches);
 
 /* Configured local command topic; no broker/proxy address belongs in the model. */

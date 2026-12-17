@@ -75,7 +75,7 @@ int main(void) {
         }
         else if (!strncmp(command, "curve_auto ", 11)) ok = panel_settings_save_curve_auto(command[11] == '1');
         else if (!strncmp(command, "stop_on ", 8)) ok = panel_settings_save_powerful_enabled(true, command[8] == '1');
-        else if (!strncmp(command, "remember ", 9)) panel_offsets_remember(190, atoi(command + 9));
+        else if (!strncmp(command, "remember ", 9)) panel_room_confirm_auto_stop(190, atoi(command + 9));
         else if (!strncmp(command, "offsets ", 8))
             panel_settings_sync_receive(offset_topic, command + 8, strlen(command + 8), false);
         else if (!strncmp(command, "learn_min ", 10)) {

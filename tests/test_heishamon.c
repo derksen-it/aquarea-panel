@@ -265,6 +265,23 @@ static void test_http_recovery(void)
     assert(!panel_heishamon_http_apply(batch, 3, ticket, 111));
 }
 
+static void test_zone_refresh_before_expiry(void)
+{
+    assert(panel_heishamon_configure("pump", 360000));
+    bool wanted[PANEL_HM_PARAMETER_COUNT];
+    panel_hm_http_update_t zone = {.parameter = PANEL_HM_ZONE_SENSOR, .length = 1, .payload = "0"};
+    uint64_t ticket = panel_heishamon_http_plan(100, true, wanted);
+    assert(panel_heishamon_http_apply(&zone, 1, ticket, 100));
+    panel_heishamon_http_plan(355099, false, wanted);
+    assert(!wanted[PANEL_HM_ZONE_SENSOR]);
+    panel_heishamon_http_plan(355100, false, wanted);
+    assert(wanted[PANEL_HM_ZONE_SENSOR]);
+    panel_heishamon_snapshot(355100, &state);
+    assert(state.fields[PANEL_HM_ZONE_SENSOR].known);
+    panel_heishamon_snapshot(360101, &state);
+    assert(!state.fields[PANEL_HM_ZONE_SENSOR].known);
+}
+
 static void test_http_missing_availability_race(void)
 {
     reset();
@@ -595,11 +612,33 @@ static void test_topic_visibility(bool target)
     assert(panel_room_topic_visible(&view, index, start + 900002));
 }
 
+static void test_only_live_feedback_confirms_commands(void)
+{
+    reset();
+    const panel_hm_field_t fields[] = {
+        PANEL_HM_MODE, PANEL_HM_POWER_STATE, PANEL_HM_ZONE_REQUEST, PANEL_HM_TANK_TARGET,
+        PANEL_HM_POWERFUL, PANEL_HM_QUIET, PANEL_HM_HEATING_CONTROL
+    };
+    for (size_t i = 0; i < sizeof(fields)/sizeof(fields[0]); ++i) {
+        panel_hm_field_t field = fields[i];
+        char topic[160];
+        snprintf(topic, sizeof(topic), "panasonic_heat_pump/%s", panel_heishamon_definition(field)->topic);
+        int expected = field == PANEL_HM_TANK_TARGET ? 50 : 1;
+        const char *text = expected == 50 ? "50" : "1";
+        bool matches;
+        assert(panel_heishamon_receive_mqtt(topic, text, strlen(text), 1000, true));
+        assert(!panel_heishamon_mqtt_revision(field, expected, &matches) && matches);
+        assert(panel_heishamon_receive(topic, text, strlen(text), 1001));
+        assert(panel_heishamon_mqtt_revision(field, expected, &matches) && matches);
+    }
+}
+
 int main(void)
 {
+    test_only_live_feedback_confirms_commands();
     test_shared_prevention();
     test_validation(); test_freshness(); test_cop(); test_counters_and_sensors(); test_real_power_profile();
-    test_http_recovery(); test_http_missing_availability_race(); test_http_power_cycle_race(); test_independent_connections(); test_concurrent(); test_room_sensors(); test_target_topics(); test_room_control_input(); test_target_publication();
+    test_http_recovery(); test_zone_refresh_before_expiry(); test_http_missing_availability_race(); test_http_power_cycle_race(); test_independent_connections(); test_concurrent(); test_room_sensors(); test_target_topics(); test_room_control_input(); test_target_publication();
     test_topic_visibility(false);
     test_topic_visibility(true);
     puts("HeishaMon parsing, expiry, COP, HTTP recovery, and concurrent access passed.");

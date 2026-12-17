@@ -71,6 +71,14 @@ static size_t target_option_count;
 /* GUI-thread scratch buffers keep discovery off the firmware task stack. */
 static panel_room_snapshot_t room_view, target_view;
 
+static void meter_details(char *text, size_t capacity, const panel_meter_t *meter)
+{
+    char battery[8] = "--";
+    if (meter->battery != PANEL_BATTERY_UNKNOWN)
+        snprintf(battery, sizeof(battery), "%u%%", meter->battery);
+    snprintf(text, capacity, "RH %u%%  Bat %s  %d dBm", meter->humidity, battery, meter->rssi);
+}
+
 static void append_sensor_option(char *options, const char *topic, const panel_room_sensor_t *sensor)
 {
     strcat(options, "\n");
@@ -80,10 +88,11 @@ static void append_sensor_option(char *options, const char *topic, const panel_r
         return;
     }
     char name[PANEL_ROOM_TOPIC_MAX + 1];
-    if (sensor && sensor->local_meter && sensor->temperature.known && sensor->radio_ms == sensor->temperature.updated_ms)
-        snprintf(name, sizeof(name), "Meter Plus %.12s  RH %u%%  Bat %u%%  %d dBm",
-                 id, sensor->meter.humidity, sensor->meter.battery, sensor->meter.rssi);
-    else
+    if (sensor && sensor->local_meter && sensor->temperature.known && sensor->radio_ms == sensor->temperature.updated_ms) {
+        char details[40];
+        meter_details(details, sizeof(details), &sensor->meter);
+        snprintf(name, sizeof(name), "Meter Plus %.12s  %s", id, details);
+    } else
         snprintf(name, sizeof(name), "Meter Plus %.12s  %s", id,
                  sensor && sensor->temperature.known ? "MQTT" : "Waiting for data");
     strcat(options, name);
@@ -1085,10 +1094,11 @@ static void refresh_bluetooth(void)
         char text[96] = "Waiting for data";
         if (sensor && sensor->temperature.known) {
             double value = sensor->temperature.value;
-            if (local && sensor->radio_ms == sensor->temperature.updated_ms)
-                snprintf(text, sizeof(text), "%.1f °C   RH %u%%   Bat %u%%   %d dBm",
-                         value, sensor->meter.humidity, sensor->meter.battery, sensor->meter.rssi);
-            else snprintf(text, sizeof(text), "%.1f °C   MQTT", value);
+            if (local && sensor->radio_ms == sensor->temperature.updated_ms) {
+                char details[40];
+                meter_details(details, sizeof(details), &sensor->meter);
+                snprintf(text, sizeof(text), "%.1f °C   %s", value, details);
+            } else snprintf(text, sizeof(text), "%.1f °C   MQTT", value);
         }
         set_text(row->reading, text);
     }

@@ -12,6 +12,36 @@ Keep exactly one firmware build profile per board, `s3` for the ESP32-S3
 and `p4` for the ESP32-P4. Create an additional profile for either board
 only if the user explicitly requests it.
 
+## S3 Bluetooth and flow minimum — December 17, 2026
+
+- Desktop, Android, P4 and S3 all skip learning and applying the minimum
+  water temperature, including automatic restarts. Keep the saved and synchronized
+  `flow_min` value intact. `PANEL_FLOW_MIN_ENABLED` in `main/panel_room.h`
+  defaults to 0 everywhere. Only host tests enable the dormant algorithm.
+- The S3 uses consecutive 80 ms active scan windows. P4 keeps 80 ms per
+  100 ms. A weak Meter Plus sometimes delivers only the manufacturer frame.
+  For a selected or locally shared meter, accept the 11-byte SwitchBot
+  payload when its embedded MAC matches the sender. Validate temperature
+  and humidity as usual and show missing battery data as `Bat --`.
+  Discovery still requires the model identifier. Keep the two-second
+  fragment limit, 60-second expiry and per-panel sharing permissions.
+- Refresh HTTP-only TOP111 five seconds before expiry for freshness
+  intervals of at least one minute. Waiting until expiry interrupted
+  eligibility and restarted the five-minute timer during the HTTP read.
+  Keep the original expiry if the refresh fails.
+- S3 OTA verified on ota_0. From 08:09 to 09:55 the USB log showed
+  674 direct readings with a maximum gap of 54.1 seconds. Live MQTT
+  confirmed consecutive five-minute steps, a stop at 19.3 °C and restart
+  at 18.8 °C for a 19.0 °C target. Missing confirmations were simulated
+  in host tests. No P4 hardware test was performed.
+
+## MQTT ownership handover
+
+- A live offline will for the current master's own ID revokes the lease.
+  Discard that connection even if its socket still reports ready. Test
+  telemetry arriving before socket disconnection in tests/test_master.py
+  and private room output across handover in tests/test_mqtt_service.py.
+
 ## S3 MQTT master takeover — December 16, 2026
 
 - Use `CONFIG_ESP_MAIN_TASK_STACK_SIZE=8192` on S3, including in existing
@@ -195,9 +225,12 @@ only if the user explicitly requests it.
   in integer tenths locally and decimal °C on `heisha_panel/<prefix>/cv_margin`.
   Stop CV immediately strictly above target plus margin. Switch Heat + Tank
   to Tank only or power off in Heat. Restart only at or below the current
-  target minus margin after this master confirms its own automatic stop.
-  Keep permission in RAM. Revoke on manual CV control, Auto off, MQTT session
-  or master change, or loss of the confirmed mode and power state.
+  target minus margin. As of December 17, Auto must resume control after
+  manual CV stops, reboots, MQTT reconnects, master changes and missed
+  confirmations. Require live off-state feedback. Re-evaluate the current
+  demand and retry an unchanged switch or restore after 30 seconds if needed.
+  Regular corrections retain the five-minute interval. Never infer success
+  or learn a stop offset from an unconfirmed command.
 - The hidden shared preference `cv_offsets` stores restart shifts for 5.0–35.0 °C
   room targets at 0.1 °C resolution, default 0 K throughout. Store in NVS
   `cv_offsets` or desktop/Android `.cvoffsets` and retain on MQTT under
@@ -205,29 +238,51 @@ only if the user explicitly requests it.
   −4 through +5 K as three-digit tenths separated by commas, 351 for never.
   Save the last confirmed shift for the stop target on fresh stop confirmation.
   Adjust conflicting entries so shifts never decrease with increasing targets.
-  Restore the current target's shift subject to the learned minimum before
-  restarting CV. Require live TOP27 confirmation. Only this restore may jump
+  Restore the current target's shift before restarting
+  CV. Require live TOP27 confirmation. Only this restore may jump
   multiple K. Restart the five-minute timer when CV resumes.
   Revalidate queued restores against the current target at dispatch. A discarded
   restore must not block a replacement with the same shift. After publication,
-  wait for live matching TOP27 even across target changes and timeouts, then
-  recompute the required shift before enabling CV.
-- Compare unrounded readings. Below target move toward +5 K, above target
-  toward −5 K. At equality hold the reported correction, including when
-  the learned floor changes. Keep learning active and reject queued shifts
-  at dispatch if the room has reached its target. Wait five minutes after
-  becoming eligible and at least five minutes between regular steps. Take one
+  recompute the required shift after target changes and timeouts. Before
+  enabling CV, require a newer live TOP27 matching the current requirement.
+  A missing echo of an obsolete shift must not block control indefinitely.
+- Block upward automatic steps for 30 minutes after an observed CV
+  off-to-on transition, including manual starts. Track mode and power
+  feedback in RAM independently of Auto, master role and valve position.
+  A first observation of already active CV does not establish a start.
+  Share the running timer as retained runtime state, not a preference.
+  Only the master publishes `heisha_panel/<prefix>/cv_warmup_until`
+  as 13 decimal UTC Unix milliseconds. Clear with an empty retained
+  payload on stop or expiry. Convert valid future deadlines within
+  30 minutes to monotonic time. Until clock synchronization, defer
+  conversion and block increases for at most 30 minutes from receipt.
+  Replayed on-state feedback must never restart the full interval.
+  After a missed stop and restart, a newer valid deadline supersedes
+  the old running timer. Ignore delayed older deadlines.
+  Recheck at dispatch. Preserve downward steps, pre-start shift restoration
+  and manual controls. Test both Heat and Heat + Tank in test_tank_control.py.
+- Compare unrounded readings. A live rise from the selected room sensor
+  requests one downward step even below or exactly at target. Keep the
+  pending rise in RAM across equal readings, coalesce additional rises
+  and cancel on a drop or loss of eligibility. Recheck at dispatch and
+  consume only the rise covered by the sent step. Stop CV first above
+  the stop margin. Otherwise, without a pending rise, move toward +5 K
+  below target, hold at equality and move toward −5 K above target.
+  Wait five minutes after becoming eligible and at least five minutes
+  between regular steps. Take one
   1 K step from live TOP27 feedback, including after target crossings,
   weather changes and changes to the learned minimum. Avoid catch-up steps.
-  Retained replay cannot confirm a command. Keep timing in RAM only.
+  Track replay per parameter. Only a live MQTT revision can confirm
+  any command, including Powerful, Quiet, heating control and tank targets.
+  Keep regular step timing in RAM only.
   Ignore old `curve_offsets` storage and MQTT messages. No nighttime table
   or internal thermostat writes.
-- The hidden shared preference `flow_min` applies to every outdoor and room
-  temperature with Auto on. Store and retain one CSV of water temperature in
+- The hidden shared preference `flow_min` remains synchronized while
+  learning and enforcement are disabled. Store and retain one CSV of water temperature in
   tenths of °C (50–800) and UTC Unix seconds of the last decrease (0 for none).
   Default `0,0` means unlearned. Use NVS `flow_min` or desktop/Android
   `.flowmin`. Show the learned value read-only in Heat pump details.
-- Only the master learns the minimum, day and night. Require live compressor
+- When re-enabled, only the master learns the minimum, day and night. Require live compressor
   feedback, active CV, no intentional shutdown, tank heating, fault or defrost.
   On Heating to Idle below the room target with TOP6 at least 1 °C above
   TOP42 (fallback TOP7), require the same water target as the last heating
@@ -236,7 +291,7 @@ only if the user explicitly requests it.
   by the floor without a room temperature drop, try 1 °C lower at most once
   per 24 hours with a valid clock. A saturated +5 K that cannot reach the
   minimum does not count.
-- Interpolate TOP29–32 at TOP14 clamped to the outdoor endpoints. Round
+- With the minimum enabled, interpolate TOP29–32 at TOP14 clamped to the outdoor endpoints. Round
   the required shift up to whole K and respect −5 to +5 K. Recheck at
   dispatch. Off target, move one step toward the higher of room goal and minimum
   shift. Only at exactly 0.2 °C above the room target, bypass the learned minimum

@@ -13,7 +13,7 @@
 #include <string.h>
 
 /* One fixed-size model, protected across the MQTT worker and the LVGL thread. */
-static uint64_t revision, powerful_edit;
+static uint64_t revision, powerful_edit, room_rise;
 static struct { bool configured, enabled, pending, synced; } prevention;
 static int shared_target_tenths;
 static bool shared_target_received;
@@ -35,8 +35,10 @@ static struct {
     panel_hm_reading_t fields[PANEL_HM_FIELD_COUNT];
     panel_hm_counter_reading_t counters[PANEL_HM_COUNTER_COUNT];
     bool offline, unavailable, extra_seen, legacy_seen, error_known, power_epoch_known;
-    bool compressor_replay, zone_request_replay, mode_replay, power_replay;
     uint64_t function_revision;
+    bool cv_was_off;
+    uint64_t cv_warmup_until, cv_warmup_utc, pending_warmup_utc;
+    uint64_t pending_warmup_since;
     uint64_t power_epoch_ms;
     uint64_t error_ms;
     bool mqtt_received, mqtt_offline, mqtt_unavailable, http_received, http_failed;
@@ -45,7 +47,7 @@ static struct {
     struct {
         uint64_t revision, http_attempt_ms;
         enum { SOURCE_NONE, SOURCE_MQTT, SOURCE_HTTP } source;
-        bool http_attempted;
+        bool http_attempted, replay;
     } tracking[PANEL_HM_PARAMETER_COUNT];
     uint64_t availability_revision, mqtt_generation;
 } model;
@@ -132,6 +134,7 @@ bool panel_heishamon_configure(const char *value, uint64_t expiry)
     if (pthread_mutex_lock(&mutex) != 0) return false;
     memcpy(prefix, value, length + 1);
     stale_ms = expiry;
+    room_rise = 0;
     memset(&model, 0, sizeof(model));
     powerful_edit = 0;
     memset(&tank_goal, 0, sizeof(tank_goal));
@@ -228,8 +231,10 @@ bool panel_offsets_take_update(panel_curve_table_t *table)
     return changed;
 }
 
-void panel_offsets_remember(int target_tenths, int offset)
+void panel_room_confirm_auto_stop(int target_tenths, int offset)
 {
+    if (target_tenths < 50 || target_tenths > 350 ||
+        offset < -5 || offset > 5) return;
     pthread_mutex_lock(&mutex);
     if (panel_curve_update(&offsets, target_tenths, offset)) offsets_dirty = true;
     pthread_mutex_unlock(&mutex);
@@ -246,7 +251,7 @@ void panel_room_set_curve_auto(bool enabled)
 {
     pthread_mutex_lock(&mutex);
     if (enabled != curve_auto) {
-        /* Revoke a CV pause even when Auto is toggled twice between ticks. */
+        room_rise = 0;
         ++model.function_revision;
         ++heating_reset;
         ++room_control_revision;
@@ -296,6 +301,7 @@ static void expire_meters(uint64_t now)
     if (room_model.temperature.known && now >= room_model.temperature.updated_ms + 60000 &&
         panel_room_meter_id(room_model.selected)) {
         room_model.temperature.known = false;
+        room_rise = 0;
         powerful_edit = 0;
         ++stable_reset;
     }
@@ -313,6 +319,7 @@ static bool exceeds_powerful_threshold(panel_hm_reading_t target)
 static void target_changed(panel_hm_reading_t target, bool live_edit)
 {
     expire_meters(panel_now_ms());
+    room_rise = 0;
     ++room_control_revision;
     powerful_edit = powerful_start_enabled && live_edit && exceeds_powerful_threshold(target) ? room_control_revision : 0;
 }
@@ -348,6 +355,7 @@ static bool external_select(panel_room_snapshot_t *source, const char *topic, bo
         if (target) target_pending = false;
         powerful_edit = 0;
         ++room_control_revision;
+        room_rise = 0;
         strcpy(source->selected, topic);
         memset(&source->temperature, 0, sizeof(source->temperature));
         for (size_t i = 0; i < source->count; ++i)
@@ -463,8 +471,13 @@ static bool external_receive_locked(panel_room_snapshot_t *source, const char *t
         if (target && (source->temperature.known != valid ||
             (valid && source->temperature.value != value)))
             target_changed(reading, source->temperature.known && !replay);
-        if (!target && (!valid || !source->temperature.known || value < source->temperature.value))
-            ++stable_reset;
+        if (!target) {
+            bool reset = !valid || !source->temperature.known || value < source->temperature.value;
+            if (reset) ++stable_reset;
+            // Equal reports keep the pending rise. Multiple rises coalesce.
+            if (reset || replay || !curve_auto || curve_sync_pending) room_rise = 0;
+            else if (value > source->temperature.value) room_rise = ++revision;
+        }
         source->temperature = reading;
         if (target && valid) shared_target_tenths = (int)lroundf(value * 10);
         if (!target && powerful_edit &&
@@ -498,10 +511,16 @@ static panel_room_sensor_t *room_sensor(const char *topic)
 bool panel_room_meter_receive(const char *topic, const panel_meter_t *meter, uint64_t now)
 {
     if (!panel_room_meter_id(topic) || !meter || meter->tenths < -500 || meter->tenths > 600 ||
-        meter->humidity > 100 || meter->battery > 100) return false;
+        meter->humidity > 100 || (meter->battery > 100 && meter->battery != PANEL_BATTERY_UNKNOWN)) return false;
     char text[16];
     snprintf(text, sizeof(text), "%.1f", meter->tenths / 10.0);
     pthread_mutex_lock(&mutex);
+    // A manufacturer frame alone has no model identifier. Only trust it
+    // for a configured meter, never for discovering new devices.
+    if (meter->battery == PANEL_BATTERY_UNKNOWN && strcmp(topic, room_model.selected) && !meter_shared(topic)) {
+        pthread_mutex_unlock(&mutex);
+        return false;
+    }
     expire_meters(now);
     external_receive_locked(&room_model, topic, text, strlen(text), now, false, false);
     panel_room_sensor_t *sensor = room_sensor(topic);
@@ -661,6 +680,7 @@ void panel_room_control_input(panel_room_control_input_t *input)
     input->temperature = room_model.temperature;
     input->target = *target_model.selected ? target_model.temperature : local_room_target;
     input->configuration_revision = room_control_revision;
+    input->room_rise = room_rise;
     input->powerful_edit = powerful_edit;
     input->powerful_stop_tenths = powerful_stop;
     input->cv_margin_tenths = cv_margin;
@@ -672,6 +692,14 @@ void panel_room_control_input(panel_room_control_input_t *input)
     input->heating_reset = heating_reset;
     input->stable_reset = stable_reset;
     input->powerful_stop_enabled = powerful_stop_enabled;
+    pthread_mutex_unlock(&mutex);
+}
+
+void panel_room_clear_rise(uint64_t rise)
+{
+    if (!rise) return;
+    pthread_mutex_lock(&mutex);
+    if (room_rise == rise) room_rise = 0;
     pthread_mutex_unlock(&mutex);
 }
 
@@ -775,7 +803,79 @@ void panel_tank_goal_saved(uint64_t version)
     pthread_mutex_unlock(&mutex);
 }
 
-static bool receive_locked(const char *name, const void *payload, size_t length, uint64_t now_ms, bool http)
+#define CV_WARMUP_MS (30ULL * 60 * 1000)
+
+/* Track actual CV starts even between control ticks and while Auto is off.
+ * A panel joining an already running system has not observed a start. */
+static void track_cv_start(uint64_t now_ms, bool replay)
+{
+    const panel_hm_reading_t *power = &model.fields[PANEL_HM_POWER_STATE];
+    const panel_hm_reading_t *mode = &model.fields[PANEL_HM_MODE];
+    if ((power->known && power->value == 0) ||
+        (mode->known && mode->value != 0 && mode->value != 4)) {
+        model.cv_was_off = true;
+        model.cv_warmup_until = model.cv_warmup_utc = model.pending_warmup_utc = 0;
+    } else if (model.cv_was_off && power->known && mode->known) {
+        model.cv_was_off = false;
+        // A retained on state after reconnect cannot date the transition.
+        if (replay) return;
+        model.cv_warmup_until = now_ms + CV_WARMUP_MS;
+        model.cv_warmup_utc = model.pending_warmup_utc = 0;
+    }
+}
+
+/* A replay can arrive before pump state or before the ESP clock is set.
+ * Never restart a local countdown from its own echo or a delayed replay. */
+static void receive_warmup(const unsigned char *data, size_t length, uint64_t now_ms)
+{
+    if (!length) {
+        model.pending_warmup_utc = 0;
+        return;
+    }
+    if (length != 13 || data[0] == '0') return;
+    uint64_t deadline = 0;
+    for (size_t i = 0; i < length; ++i) {
+        if (data[i] < '0' || data[i] > '9') return;
+        deadline = deadline * 10 + data[i] - '0';
+    }
+    // A disconnected panel may have missed both a stop and a new start.
+    // Accept a newer deadline even while the preceding timer is running.
+    if (deadline == model.pending_warmup_utc || deadline <= model.cv_warmup_utc) return;
+    model.pending_warmup_utc = deadline;
+    model.pending_warmup_since = now_ms;
+}
+
+bool panel_cv_warmup_sync(uint64_t now_ms, uint64_t utc_ms, uint64_t *deadline)
+{
+    pthread_mutex_lock(&mutex);
+    bool known = model.fields[PANEL_HM_POWER_STATE].known && model.fields[PANEL_HM_MODE].known;
+    if (model.pending_warmup_utc) {
+        if ((known && model.cv_was_off) || now_ms >= model.pending_warmup_since + CV_WARMUP_MS) {
+            model.pending_warmup_utc = 0;
+        } else if (utc_ms) {
+            uint64_t end = model.pending_warmup_utc;
+            model.pending_warmup_utc = 0;
+            if (end > utc_ms && end <= utc_ms + CV_WARMUP_MS &&
+                now_ms + (end - utc_ms) > model.cv_warmup_until) {
+                model.cv_warmup_utc = end;
+                model.cv_warmup_until = now_ms + (end - utc_ms);
+            }
+        }
+    }
+    bool ready = known && !curve_sync_pending && !model.pending_warmup_utc;
+    if (now_ms < model.cv_warmup_until) {
+        if (!model.cv_warmup_utc && utc_ms)
+            model.cv_warmup_utc = utc_ms + (model.cv_warmup_until - now_ms);
+        *deadline = model.cv_warmup_utc;
+        if (!*deadline) ready = false;
+    } else {
+        *deadline = 0;
+    }
+    pthread_mutex_unlock(&mutex);
+    return ready;
+}
+
+static bool receive_locked(const char *name, const void *payload, size_t length, uint64_t now_ms, bool http, bool replay)
 {
     int field = -1, counter = -1;
     for (int i = 0; i < PANEL_HM_FIELD_COUNT; ++i)
@@ -820,6 +920,7 @@ static bool receive_locked(const char *name, const void *payload, size_t length,
         counter >= 0 ? PANEL_HM_FIELD_COUNT + (unsigned)counter : (unsigned)field;
     model.tracking[parameter].revision = ++revision;
     model.tracking[parameter].source = http ? SOURCE_HTTP : SOURCE_MQTT;
+    model.tracking[parameter].replay = replay;
     model.tracking[parameter].http_attempted = false;
     if (http) model.offline = false;
     else {
@@ -868,6 +969,7 @@ static bool receive_locked(const char *name, const void *payload, size_t length,
         reading->known = known;
         reading->value = value;
         reading->updated_ms = now_ms;
+        if (field == PANEL_HM_MODE || field == PANEL_HM_POWER_STATE) track_cv_start(now_ms, replay);
     }
 done:
     return true;
@@ -879,6 +981,12 @@ bool panel_heishamon_receive_mqtt(const char *topic, const void *payload, size_t
     if (!topic || (!payload && length)) return false;
     if (pthread_mutex_lock(&mutex) != 0) return false;
     char goal_topic[PANEL_HEISHAMON_PREFIX_MAX + 48];
+    snprintf(goal_topic, sizeof(goal_topic), "heisha_panel/%s/cv_warmup_until", prefix);
+    if (!strcmp(topic, goal_topic)) {
+        receive_warmup(payload, length, now_ms);
+        pthread_mutex_unlock(&mutex);
+        return true;
+    }
     snprintf(goal_topic, sizeof(goal_topic), "heisha_panel/%s/prevent_tank_heating", prefix);
     if (!strcmp(topic, goal_topic)) {
         const char *text = payload;
@@ -922,11 +1030,7 @@ bool panel_heishamon_receive_mqtt(const char *topic, const void *payload, size_t
     size_t prefix_length = strlen(prefix);
     if (!strncmp(topic, prefix, prefix_length) && topic[prefix_length] == '/') {
         const char *name = topic + prefix_length + 1;
-        handled = receive_locked(name, payload, length, now_ms, false);
-        if (!strcmp(name, definitions[PANEL_HM_COMPRESSOR].topic)) model.compressor_replay = replay;
-        if (!strcmp(name, definitions[PANEL_HM_MODE].topic)) model.mode_replay = replay;
-        if (!strcmp(name, definitions[PANEL_HM_POWER_STATE].topic)) model.power_replay = replay;
-        if (!strcmp(name, definitions[PANEL_HM_ZONE_REQUEST].topic)) model.zone_request_replay = replay;
+        handled = receive_locked(name, payload, length, now_ms, false, replay);
     }
     pthread_mutex_unlock(&mutex);
     return handled;
@@ -948,7 +1052,13 @@ uint64_t panel_heishamon_http_plan(uint64_t now_ms, bool force, bool wanted[PANE
 {
     pthread_mutex_lock(&mutex);
     for (unsigned i = 0; i < PANEL_HM_PARAMETER_COUNT; ++i) {
-        bool recent = model.tracking[i].source != SOURCE_NONE && now_ms >= updated(i) && now_ms - updated(i) < stale_ms;
+        // TOP111 can be HTTP-only. Start its refresh before expiry so a
+        // normal round trip cannot reset the automatic curve timer.
+        uint64_t refresh_ms = stale_ms;
+        if (i == PANEL_HM_ZONE_SENSOR && model.tracking[i].source == SOURCE_HTTP &&
+            model.fields[i].known && stale_ms >= 60000) refresh_ms -= 5000;
+        bool recent = model.tracking[i].source != SOURCE_NONE && now_ms >= updated(i) &&
+                      now_ms - updated(i) < refresh_ms;
         bool attempted = model.tracking[i].http_attempted && now_ms >= model.tracking[i].http_attempt_ms &&
                          now_ms - model.tracking[i].http_attempt_ms < stale_ms;
         wanted[i] = force || (!recent && !attempted);
@@ -975,7 +1085,7 @@ bool panel_heishamon_http_apply(const panel_hm_http_update_t *updates, size_t co
             if (parameter >= PANEL_HM_PARAMETER_COUNT || updates[i].length > sizeof(updates[i].payload) ||
                 model.tracking[parameter].revision > ticket) continue;
             if (cycle_changed && parameter >= PANEL_HM_HEAT_IN && parameter <= PANEL_HM_EXTRA_COOL_OUT) continue;
-            receive_locked(definitions[parameter].topic, updates[i].payload, updates[i].length, now_ms, true);
+            receive_locked(definitions[parameter].topic, updates[i].payload, updates[i].length, now_ms, true, false);
             applied = true;
         }
     }
@@ -1039,10 +1149,12 @@ void panel_heishamon_snapshot(uint64_t now_ms, panel_hm_snapshot_t *snapshot)
     if (pthread_mutex_lock(&mutex) != 0) return;
     snapshot->mqtt_generation = model.mqtt_generation;
     snapshot->function_revision = model.function_revision;
+    snapshot->cv_warming_up = now_ms < model.cv_warmup_until ||
+        (model.pending_warmup_utc && now_ms < model.pending_warmup_since + CV_WARMUP_MS);
     snapshot->mqtt_status = model.mqtt_unavailable ? PANEL_HM_UNAVAILABLE :
         model.mqtt_offline ? PANEL_HM_OFFLINE : !model.mqtt_received ? PANEL_HM_WAITING :
         fresh(now_ms, model.mqtt_ms) ? PANEL_HM_LIVE : PANEL_HM_STALE;
-    snapshot->compressor_live = !model.compressor_replay &&
+    snapshot->compressor_live = !model.tracking[PANEL_HM_COMPRESSOR].replay &&
         model.tracking[PANEL_HM_COMPRESSOR].source == SOURCE_MQTT &&
         fresh(now_ms, model.fields[PANEL_HM_COMPRESSOR].updated_ms);
     snapshot->http_status = model.http_failed ? PANEL_HM_UNAVAILABLE :
@@ -1111,6 +1223,7 @@ void panel_heishamon_transport_lost(void)
 {
     if (pthread_mutex_lock(&mutex) != 0) return;
     powerful_edit = 0;
+    room_rise = 0;
     tank_goal.published_this_session = false;
     /* Keep the unsent room preference across failed reconnect attempts.
      * Changing the selected topic still cancels it. */
@@ -1148,10 +1261,8 @@ uint64_t panel_heishamon_mqtt_revision(panel_hm_field_t field, int expected, boo
     *matches = false;
     if ((unsigned)field >= PANEL_HM_FIELD_COUNT) return 0;
     pthread_mutex_lock(&mutex);
-    uint64_t result = model.tracking[field].source == SOURCE_MQTT ? model.tracking[field].revision : 0;
-    if ((field == PANEL_HM_ZONE_REQUEST && model.zone_request_replay) ||
-        (field == PANEL_HM_MODE && model.mode_replay) ||
-        (field == PANEL_HM_POWER_STATE && model.power_replay)) result = 0;
+    uint64_t result = model.tracking[field].source == SOURCE_MQTT && !model.tracking[field].replay ?
+        model.tracking[field].revision : 0;
     *matches = model.fields[field].known && model.fields[field].value == expected;
     pthread_mutex_unlock(&mutex);
     return result;

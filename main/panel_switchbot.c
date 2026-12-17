@@ -18,6 +18,7 @@ bool panel_switchbot_report(const uint8_t address[6], int8_t rssi,
 {
     const uint8_t *service = NULL, *manufacturer = NULL;
     size_t service_length = 0;
+    bool standalone = false;
     while (length) {
         size_t n = *data++;
         --length;
@@ -29,8 +30,15 @@ bool panel_switchbot_report(const uint8_t address[6], int8_t rssi,
             service = data + 3;
             service_length = n - 3;
         }
-        if (n >= 14 && data[0] == 0xff && data[1] == 0x69 && data[2] == 0x09)
+        if (n >= 14 && data[0] == 0xff && data[1] == 0x69 && data[2] == 0x09) {
+            if (manufacturer) return false;
             manufacturer = data + 3 + 8;
+            // A standalone Meter Plus advertisement carries its own MAC,
+            // two status bytes and all three temperature/humidity bytes.
+            standalone = n == 14;
+            for (int i = 0; i < 6; ++i)
+                if (data[3 + i] != address[5 - i]) standalone = false;
+        }
         length -= n;
         data += n;
     }
@@ -54,9 +62,11 @@ bool panel_switchbot_report(const uint8_t address[6], int8_t rssi,
         slot->service = service != NULL;
         if (service) slot->battery = battery;
         else memcpy(slot->measurement, manufacturer, 3);
-        return false;
+        if (!standalone) return false;
+        battery = PANEL_BATTERY_UNKNOWN;
+    } else if (paired) {
+        slot->time = 0;
     }
-    if (paired) slot->time = 0;
     int decimal = raw[0] & 15;
     int tenths = (raw[1] & 127) * 10 + decimal;
     if (!(raw[1] & 128)) tenths = -tenths;

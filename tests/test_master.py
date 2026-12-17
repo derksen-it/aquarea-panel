@@ -303,6 +303,17 @@ int main(int argc, char **argv) {
     panel_presence_tick();
     panel_master_snapshot(&state);
     assert(state.online_count == 1 && presence_sends == 2);
+    snprintf(own, sizeof(own), "offline %s", state.self);
+    panel_master_receive("heisha_panel/pump/cv_master", own, strlen(own), true);
+    assert(panel_master_can_heat());
+    panel_master_receive("heisha_panel/pump/cv_master", peer, strlen(peer), false);
+    panel_master_receive("heisha_panel/pump/cv_master", own, strlen(own), false);
+    assert(!panel_master_can_heat());
+    // Simulate telemetry beating the disconnect on the ownership socket.
+    assert(ready && healthy);
+    panel_master_tick("fixture", 1883);
+    panel_master_tick("fixture", 1883);
+    assert(!panel_master_can_heat() && starts == 3);
     puts("Master state: takeover, reconnect, failover, validation and cancellation passed.");
 }
 '''

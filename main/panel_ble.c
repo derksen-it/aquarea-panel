@@ -19,9 +19,16 @@ static int report(struct ble_gap_event *event, void *arg)
     (void)arg;
     if (event->type == BLE_GAP_EVENT_DISC) {
         const struct ble_gap_disc_desc *disc = &event->disc;
-        static unsigned logged;
-        if (panel_switchbot_report(disc->addr.val, disc->rssi, disc->data, disc->length_data, panel_now_ms())
-            && logged < 5) {
+        static unsigned logged, reports, responses;
+        static uint64_t last_summary;
+        uint64_t now = panel_now_ms();
+        ++reports;
+        if (disc->event_type == BLE_HCI_ADV_RPT_EVTYPE_SCAN_RSP) ++responses;
+        if (now - last_summary >= 60000) {
+            ESP_LOGI(TAG, "BLE reports=%u responses=%u readings=%u", reports, responses, logged);
+            last_summary = now;
+        }
+        if (panel_switchbot_report(disc->addr.val, disc->rssi, disc->data, disc->length_data, now)) {
             ++logged;
             ESP_LOGI(TAG, "SwitchBot Meter Plus reading %u received over BLE (RSSI %d dBm)", logged, disc->rssi);
         }
@@ -68,9 +75,12 @@ static void scanner(void *arg)
         goto done;
     }
     nimble_port_freertos_init(host_task);
-    // Meter Plus may need a scan response. Listen for 80 ms per 100 ms
-    // interval and accept repeated reports even for unchanged readings.
+    // Keep active discovery for model identification and battery updates.
+    // Units are 0.625 ms. On S3, avoid a 20 ms blind spot between windows.
     struct ble_gap_disc_params params = {.itvl = 160, .window = 128, .passive = 0, .filter_duplicates = 0};
+#if CONFIG_IDF_TARGET_ESP32S3
+    params.itvl = params.window;
+#endif
     for (;;) {
         if (ble_hs_synced() && !ble_gap_disc_active()) {
             uint8_t type;

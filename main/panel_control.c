@@ -16,10 +16,9 @@
 static pthread_mutex_t mutex = PTHREAD_MUTEX_INITIALIZER;
 static bool tank_control_enabled;
 typedef enum { CYCLE_NONE, CYCLE_STOP, CYCLE_RESTORE, CYCLE_START } cycle_action_t;
-// Permission to restart is local to one uninterrupted, confirmed automatic pause.
+#define CV_RETRY_MS 30000
 static struct {
-    bool paused, restoring;
-    uint64_t master, session, function_revision;
+    uint64_t master, session, retry_ms, restore_revision;
     cycle_action_t attempted;
     int attempted_value;
 } cycle;
@@ -29,7 +28,7 @@ static struct {
     panel_cv_action_t action;
     int value, source_mode;
     bool owned, function_command, tank_function, cycle_sent;
-    uint64_t curve_configuration, source_revision;
+    uint64_t curve_configuration, source_revision, room_rise;
     cycle_action_t cycle_action;
     int stop_target, stop_offset;
     panel_hm_field_t field;
@@ -60,8 +59,6 @@ static bool tank_failed;
 #define FLOW_TRIAL_MS (3ULL * 60 * 60 * 1000)
 static struct {
     uint64_t configuration, master_generation, mqtt_generation;
-    bool attempted;
-    int desired, observed;
     uint64_t next_step;
     bool heated, stable;
     float heating_goal;
@@ -196,15 +193,18 @@ bool panel_control_validate_cv_switch(const panel_hm_snapshot_t *view)
     return valid;
 }
 
-/* Only the master knows whether a queued command reached the MQTT client.
- * Keep a sent restore separate from its request so it survives a timeout. */
+/* Only the master knows whether a queued command reached the MQTT client. */
 void panel_control_cv_sent(uint64_t deadline, uint64_t session)
 {
     pthread_mutex_lock(&mutex);
     if (request.phase == CV_WAITING && request.deadline == deadline &&
-        request.mqtt_generation == session && request.cycle_action != CYCLE_NONE) {
-        request.cycle_sent = true;
-        if (request.cycle_action == CYCLE_RESTORE) cycle.restoring = true;
+        request.mqtt_generation == session) {
+        if (request.cycle_action != CYCLE_NONE) {
+            request.cycle_sent = true;
+            if (request.cycle_action == CYCLE_RESTORE) cycle.restore_revision = request.revision;
+        } else if (request.owned && request.action == PANEL_CV_SHIFT) {
+            panel_room_clear_rise(request.room_rise);
+        }
     }
     pthread_mutex_unlock(&mutex);
 }
@@ -265,7 +265,6 @@ static bool start_function(bool tank, bool enabled, const panel_hm_snapshot_t *v
     }
     bool actual = power && (tank ? panel_mode_has_tank(mode) : mode == 0 || mode == 4);
     if (!tank) {
-        cycle.paused = false;
         discard_powerful_edit();
     }
     if (actual == enabled) {
@@ -528,14 +527,24 @@ static cycle_action_t cycle_demand(const panel_hm_snapshot_t *view,
         *value = heat_only ? 0 : 3;
         return CYCLE_STOP;
     }
-    if (!cycle.paused || !panel_cv_off(view) || cycle.function_revision != view->function_revision ||
-        !panel_room_cold(room)) return CYCLE_NONE;
+    if (!panel_cv_off(view) || !panel_room_cold(room)) return CYCLE_NONE;
+    // A restart can follow a reboot, handover or manual stop. Verify the
+    // current off state from live feedback before restoring or switching.
+    bool matches;
+    panel_hm_field_t field = heat_only ? PANEL_HM_POWER_STATE : PANEL_HM_MODE;
+    if (!panel_heishamon_mqtt_revision(field, heat_only ? 0 : 3, &matches) || !matches)
+        return CYCLE_NONE;
     int restore = panel_restart_offset(view, room);
     if (restore > 5) return CYCLE_NONE;
     if (view->curve_correction.value != restore) {
         *value = restore;
         return CYCLE_RESTORE;
     }
+    // A target change may make the pre-command reading look correct.
+    // Require a newer observation, even if a different shift was requested.
+    if (cycle.restore_revision &&
+        (panel_heishamon_mqtt_revision(PANEL_HM_ZONE_REQUEST, restore, &matches) <= cycle.restore_revision ||
+         !matches)) return CYCLE_NONE;
     *value = heat_only ? 1 : 4;
     return CYCLE_START;
 }
@@ -566,24 +575,16 @@ static void prepare_cycle(const panel_hm_snapshot_t *view)
         cycle.master = owner.generation;
         if (!enabled) return;
     }
-    if (!panel_cv_off(view) || cycle.function_revision != view->function_revision)
-        cycle.paused = false;
-    if (!cycle.paused) cycle.restoring = false;
+    if (!panel_cv_off(view)) cycle.restore_revision = 0;
     if (function_change.active || request.phase != CV_IDLE || curve_edit.pending) return;
-    if (cycle.restoring) {
-        /* A timeout cannot retract a dispatched shift. Wait for live feedback
-         * before using the current target to choose a new shift or restart. */
-        if (!live_curve_matches(cycle.attempted_value)) return;
-        cycle.restoring = false;
-        cycle.attempted = CYCLE_NONE;
-    }
     int value = 0;
     cycle_action_t action = cycle_demand(view, &room, &value);
     if (action == CYCLE_NONE) {
         cycle.attempted = CYCLE_NONE;
         return;
     }
-    if (cycle.attempted == action && cycle.attempted_value == value) return;
+    if (cycle.attempted == action && cycle.attempted_value == value &&
+        panel_now_ms() < cycle.retry_ms) return;
     panel_cv_action_t command = action == CYCLE_RESTORE ? PANEL_CV_SHIFT :
         view->fields[PANEL_HM_MODE].value == 0 ? PANEL_CV_POWER : PANEL_CV_HEATING;
     if (!queue_request(command, value, view, false, true)) return;
@@ -596,13 +597,13 @@ static void prepare_cycle(const panel_hm_snapshot_t *view)
     }
     cycle.attempted = action;
     cycle.attempted_value = value;
+    cycle.retry_ms = panel_now_ms() + CV_RETRY_MS;
 }
 
 static void confirm_cycle(panel_hm_snapshot_t *view)
 {
     cycle.attempted = CYCLE_NONE;
-    if (request.cycle_action == CYCLE_RESTORE) cycle.restoring = false;
-    if (request.cycle_action == CYCLE_START) cycle.paused = false;
+    cycle.restore_revision = 0;
     if (request.cycle_action != CYCLE_STOP) return;
     /* Feedback may have arrived after the snapshot at the start of this tick. */
     panel_heishamon_snapshot(panel_now_ms(), view);
@@ -613,9 +614,7 @@ static void confirm_cycle(panel_hm_snapshot_t *view)
         panel_cv_off(view) &&
         view->function_revision == request.source_revision + 1 &&
         view->fields[PANEL_HM_MODE].value == (request.source_mode == 0 ? 0 : 3)) {
-        panel_offsets_remember(request.stop_target, request.stop_offset);
-        cycle.paused = true;
-        cycle.function_revision = view->function_revision;
+        panel_room_confirm_auto_stop(request.stop_target, request.stop_offset);
     }
 }
 
@@ -626,36 +625,41 @@ static void prepare_auto_curve(const panel_hm_snapshot_t *view)
     panel_master_snapshot_t owner;
     panel_master_snapshot(&owner);
     if (!owner.master || !panel_curve_ready(view, &room) || panel_room_too_warm(&room)) {
+        panel_room_clear_rise(room.room_rise);
         memset(&auto_curve, 0, sizeof(auto_curve));
         return;
     }
     if (auto_curve.master_generation != owner.generation || auto_curve.mqtt_generation != view->mqtt_generation ||
         auto_curve.configuration != room.configuration_revision) {
         memset(&auto_curve, 0, sizeof(auto_curve));
+        panel_room_clear_rise(room.room_rise);
+        room.room_rise = 0;
         auto_curve.master_generation = owner.generation;
         auto_curve.mqtt_generation = view->mqtt_generation;
         auto_curve.configuration = room.configuration_revision;
     }
     uint64_t now = panel_now_ms();
     if (!auto_curve.next_step) auto_curve.next_step = now + CURVE_STEP_MS;
-    learn_flow_min(view, &room, view->fields[PANEL_HM_COMPRESSOR].value > 0, now);
+    if (PANEL_FLOW_MIN_ENABLED)
+        learn_flow_min(view, &room, view->fields[PANEL_HM_COMPRESSOR].value > 0, now);
     int desired = panel_curve_desired(view, &room);
     int observed = (int)view->curve_correction.value;
-    // Wait for feedback before correcting a superseded command. Do not
-    // repeatedly send the same request after a confirmation timeout.
-    if (auto_curve.desired != desired || auto_curve.observed != observed) {
-        auto_curve.attempted = false;
-        auto_curve.desired = desired;
-        auto_curve.observed = observed;
-    }
+    // Recompute from the observed shift every interval, including after a timeout.
     if (now < auto_curve.next_step || function_change.active || request.phase != CV_IDLE ||
-        auto_curve.attempted || desired == observed || desired > 5 ||
-        !live_curve_matches(observed)) return;
+        desired > 5 || !live_curve_matches(observed)) return;
+    if (desired == observed) {
+        // At the lower bound a rise can only hold this interval.
+        if (observed == -5 && room.room_rise) {
+            panel_room_clear_rise(room.room_rise);
+            auto_curve.next_step = now + CURVE_STEP_MS;
+        }
+        return;
+    }
     if (queue_request(PANEL_CV_SHIFT, desired, view, false, true)) {
         request.curve_configuration = room.configuration_revision;
+        request.room_rise = room.room_rise;
         // A busy command queue may have delayed the actual correction.
         auto_curve.next_step = now + CURVE_STEP_MS;
-        auto_curve.attempted = true;
     }
 }
 
@@ -675,8 +679,10 @@ bool panel_control_validate_curve_shift(const panel_hm_snapshot_t *view, int val
                 panel_curve_step_allowed(view, &room, value) &&
                 live_curve_matches((int)view->curve_correction.value);
             // Enforce the interval from dispatch even when queuing took time.
-            if (active) auto_curve.next_step = panel_now_ms() + CURVE_STEP_MS;
-            else auto_curve.attempted = false;
+            if (active) {
+                request.room_rise = room.room_rise;
+                auto_curve.next_step = panel_now_ms() + CURVE_STEP_MS;
+            }
         }
         if (!active) {
             request.phase = CV_IDLE;
@@ -815,7 +821,8 @@ static void prepare_powerful(const panel_hm_snapshot_t *view)
     }
     if (!panel_powerful_ready(view, false)) {
         /* Keep the original deadline while restoring the shift and enabling CV. */
-        if (!cycle.paused || !panel_room_cold(&input)) powerful.deadline = 0;
+        if (!panel_curve_inputs(view, &input) || !panel_cv_off(view) || !panel_room_cold(&input))
+            powerful.deadline = 0;
         return;
     }
     if (function_change.active || request.phase != CV_IDLE || curve_edit.pending) return;

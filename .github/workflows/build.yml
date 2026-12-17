@@ -3,34 +3,20 @@ name: Build panels, test, install Android and update S3 and P4
 on:
   push:
     branches: [main]
+    tags: ['v[0-9]+.[0-9]+.[0-9]+']
   workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
-  android:
-    name: Android build and install
-    if: github.ref == 'refs/heads/main'
-    runs-on: [self-hosted, Linux, X64]
-    concurrency: android-tablet
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-
-      - name: Build, install and launch on the tablet
-        run: |
-          key="$HOME/Projects/etc/heisha-panel/debug.keystore"
-          test -s "$key" || { echo "::error::Missing signing key at $key"; exit 1; }
-          ./tools/deploy-android.sh
-
   desktop:
     name: Desktop build and tests
-    needs: android
-    # Keep testing when the tablet is offline.
-    if: ${{ !cancelled() && github.ref == 'refs/heads/main' }}
+    if: >-
+      ${{ !cancelled() && !github.event.deleted &&
+          (github.ref == 'refs/heads/main' || github.ref_type == 'tag') }}
+    outputs:
+      release: ${{ steps.release.outputs.release }}
     runs-on: [self-hosted, Linux, X64]
     concurrency: desktop-tests
     timeout-minutes: 30
@@ -38,6 +24,16 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+          fetch-depth: ${{ github.ref_type == 'tag' && '0' || '1' }}
+
+      - name: Verify release tag and main branch history
+        id: release
+        if: github.ref_type == 'tag'
+        run: |
+          [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::Expected a release tag such as v0.2.0"; exit 1; }
+          test "$(git rev-parse "$GITHUB_REF^{commit}")" = "$(git rev-parse HEAD)"
+          git merge-base --is-ancestor HEAD origin/main
+          echo "release=true" >> "$GITHUB_OUTPUT"
 
       - &locate-idf
         name: Locate ESP-IDF
@@ -80,7 +76,9 @@ jobs:
   firmware:
     name: Build ${{ matrix.target }} firmware
     needs: desktop
-    if: ${{ !cancelled() && github.ref == 'refs/heads/main' }}
+    if: >-
+      ${{ !cancelled() && !github.event.deleted &&
+          (github.ref == 'refs/heads/main' || needs.desktop.outputs.release == 'true') }}
     runs-on: [self-hosted, Linux, X64]
     concurrency: firmware-${{ matrix.target }}
     timeout-minutes: 45
@@ -101,7 +99,7 @@ jobs:
         run: ./build.sh ${{ matrix.target }}
 
       - name: Save ${{ matrix.target }} firmware for OTA
-        if: needs.desktop.result == 'success'
+        if: needs.desktop.result == 'success' && needs.desktop.outputs.release == 'true'
         uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.target }}-firmware
@@ -110,13 +108,31 @@ jobs:
           overwrite: true
           retention-days: 1
 
+  android:
+    name: Android build and install
+    needs: [desktop, firmware]
+    if: &deploy-release >-
+      ${{ !cancelled() && needs.desktop.outputs.release == 'true' &&
+          needs.desktop.result == 'success' && needs.firmware.result == 'success' }}
+    runs-on: [self-hosted, Linux, X64]
+    concurrency: android-tablet
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Build, install and launch on the tablet
+        run: |
+          key="$HOME/Projects/etc/heisha-panel/debug.keystore"
+          test -s "$key" || { echo "::error::Missing signing key at $key"; exit 1; }
+          ./tools/deploy-android.sh
+
   ota:
     name: Update ${{ matrix.target }} over Wi-Fi
+    # An offline tablet must not block panel updates.
     needs: [desktop, firmware]
-    # The tablet may be offline. Require all tests and both firmware matrix jobs.
-    if: >-
-      ${{ !cancelled() && github.ref == 'refs/heads/main' &&
-          needs.desktop.result == 'success' && needs.firmware.result == 'success' }}
+    if: *deploy-release
     runs-on: [self-hosted, Linux, X64]
     strategy:
       fail-fast: false

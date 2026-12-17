@@ -13,8 +13,10 @@
 #include "mosq_broker.h"
 #endif
 #include <stdio.h>
+#include <sys/time.h>
 #ifdef ESP_PLATFORM
 #include "esp_log.h"
+#include "panel_wifi.h"
 #define MQTT_LOG(...) ESP_LOGI("panel_mqtt", __VA_ARGS__)
 #else
 #define MQTT_LOG(...) do { fprintf(stderr, "MQTT "); fprintf(stderr, __VA_ARGS__); fputc('\n', stderr); } while (0)
@@ -64,7 +66,7 @@ void panel_mqtt_received(const char *client, const char *topic, const void *data
              topic_length > TOPIC_LOG_LIMIT ? " [topic truncated]" : "",
              client_length > CLIENT_LOG_LIMIT ? " [client truncated]" : "");
     if (length >= 0) {
-        panel_master_receive(topic, data, (size_t)length, retain != 0);
+        panel_master_receive(topic, data, (size_t)length, external && retain);
         panel_settings_sync_receive(topic, data, (size_t)length, external && retain);
         /* Internal publishers set retain on live messages too. */
         panel_heishamon_receive_mqtt(topic, data, (size_t)length, panel_now_ms(), external && retain);
@@ -107,9 +109,41 @@ static void publish_room_temperature(void)
     } else retry_after = now + 5000;
 }
 
+static uint64_t utc_now_ms(void)
+{
+#ifdef ESP_PLATFORM
+    if (!panel_time_synchronized()) return 0;
+#endif
+    struct timeval tv;
+    if (gettimeofday(&tv, NULL) || tv.tv_sec < 1704067200) return 0;
+    return (uint64_t)tv.tv_sec * 1000 + tv.tv_usec / 1000;
+}
+
+static void sync_cv_warmup(void)
+{
+    static uint64_t generation, last, retry_after;
+    uint64_t now = panel_now_ms(), deadline;
+    if (!panel_cv_warmup_sync(now, utc_now_ms(), &deadline)) return;
+    panel_master_snapshot_t owner;
+    panel_master_snapshot(&owner);
+    if (!owner.master || (generation == owner.generation && last == deadline) || now < retry_after) return;
+
+    char prefix[PANEL_HEISHAMON_PREFIX_MAX + 1], topic[PANEL_HEISHAMON_PREFIX_MAX + 48];
+    if (!panel_heishamon_prefix(prefix, sizeof(prefix))) return;
+    snprintf(topic, sizeof(topic), "heisha_panel/%s/cv_warmup_until", prefix);
+    char value[24] = "";
+    if (deadline) snprintf(value, sizeof(value), "%llu", (unsigned long long)deadline);
+    if (panel_master_can_heat() && panel_mqtt_publish_target(topic, value)) {
+        generation = owner.generation;
+        last = deadline;
+        retry_after = 0;
+    } else retry_after = now + 2000;
+}
+
 void panel_mqtt_broker_tick(void)
 {
     panel_settings_sync_tick(panel_master_can_heat(), panel_mqtt_publish_target);
+    sync_cv_warmup();
     publish_room_temperature();
     panel_room_meter_publish(panel_now_ms(), panel_mqtt_publish_target);
     panel_control_broker_tick();

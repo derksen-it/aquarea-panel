@@ -71,10 +71,15 @@ static inline bool panel_curve_water(const panel_hm_snapshot_t *view, double *wa
     return true;
 }
 
+// Pause learning and enforcement on every panel. Keep stored values in sync.
+#ifndef PANEL_FLOW_MIN_ENABLED
+#define PANEL_FLOW_MIN_ENABLED 0
+#endif
+
 /* 6 blocks automatic writes until the curve is known again. */
 static inline int panel_curve_limit(const panel_hm_snapshot_t *view, const panel_room_control_input_t *room)
 {
-    if (!room->flow_min.tenths) return -5;
+    if (!PANEL_FLOW_MIN_ENABLED || !room->flow_min.tenths) return -5;
     double water;
     if (!panel_curve_water(view, &water)) return 6;
     // Bypass only the active limit. A warm room is not a floor-limited trial.
@@ -88,6 +93,7 @@ static inline int panel_restart_offset(const panel_hm_snapshot_t *view,
                                        const panel_room_control_input_t *room)
 {
     int limit = panel_curve_limit(view, room);
+    if (limit > 5) return limit;
     return limit > room->saved_offset ? limit : room->saved_offset;
 }
 
@@ -95,6 +101,7 @@ static inline int panel_restart_offset(const panel_hm_snapshot_t *view,
  * when the learned floor or the room target changes by several degrees. */
 static inline int panel_curve_goal(const panel_room_control_input_t *room)
 {
+    if (room->room_rise) return -5;
     if (room->temperature.value < room->target.value) return 5;
     if (room->temperature.value > room->target.value) return -5;
     return 0;
@@ -110,6 +117,7 @@ static inline int panel_curve_desired(const panel_hm_snapshot_t *view,
     int limit = panel_curve_limit(view, room);
     if (limit > 5) return limit;
     if (goal < limit) goal = limit;
+    if (view->cv_warming_up && goal > current) return current;
     return current + (goal > current) - (goal < current);
 }
 
@@ -125,7 +133,7 @@ static inline bool panel_curve_allowed(const panel_hm_snapshot_t *view,
                                        const panel_room_control_input_t *room, int value)
 {
     if (!panel_cv_off(view)) return panel_curve_step_allowed(view, room, value);
-    // Only the controller can authorize a restore after its own confirmed stop.
+    // The controller checks live off-state feedback again at dispatch.
     return value >= -5 && value <= 5 && value != view->curve_correction.value &&
         panel_curve_inputs(view, room) && panel_room_cold(room) && value == panel_restart_offset(view, room);
 }

@@ -4,6 +4,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#define PANEL_BATTERY_UNKNOWN UINT8_MAX
+
 typedef struct {
     int tenths;
     uint8_t humidity, battery;
