@@ -6,6 +6,12 @@ Panel coordination and preferences use `heisha_panel/<prefix>/`. Keep the
 HeishaMon prefix and external sensor topics independent of the product name.
 The Android application ID is `org.heisha.panel`.
 
+## Keep wall-mount out of Git
+
+Do not stage or commit any files under `wall-mount/` until the user
+explicitly authorizes including that directory or specific files from it.
+General requests to commit all changes do not grant this permission.
+
 ## Firmware build profiles
 
 Keep exactly one firmware build profile per board, `s3` for the ESP32-S3
@@ -518,8 +524,8 @@ context in future sessions; later user instructions take precedence.
   `esp-idf` directory next to this project when `IDF_PATH` is unset. It sources
   that installation's `export.sh` and runs `idf.py build`. Do not depend on the
   maintainer's home directory or personal checkout layout.
-- Keep README.md focused on users building firmware on Linux and macOS from a
-  fresh checkout. Use plain English, explain setup and build steps, and keep
+- Keep README.md as the entry point for prebuilt firmware and source builds.
+  Keep affiliate links there and detailed English guides in doc/. Keep
   internal architecture and development history in AGENTS.md.
 - `./build.sh` or `./build.sh desktop` builds the desktop in `build/desktop/`
   without activating ESP-IDF. `./build.sh p4` builds the P4 in `build/p4/`;
@@ -581,7 +587,7 @@ context in future sessions; later user instructions take precedence.
   pump must keep operating normally when the panel is off.
 - Do not bypass heat pump protections or send unintended commands on startup,
   reconnect, or recovery. Align controls with the existing control strategy.
-- Keep user setup and build instructions in README.md and internal development,
+- Keep user setup and build instructions in doc/ and internal development,
   architecture, and hardware notes in AGENTS.md, in English. Investigate an LVGL
   desktop simulator for the custom GUI; a simulator does not replace board validation.
 
@@ -632,7 +638,7 @@ context in future sessions; later user instructions take precedence.
 ## Working agreements
 
 - This is a standalone ESP-IDF project with P4 and S3 profiles for the Waveshare
-  boards listed above. Use ESP-IDF v6.1.1; see README.md for build commands.
+  boards listed above. Use ESP-IDF v6.1.1; see doc/build.md for build commands.
 - The current baseline is the shared thermostat home screen with Wi-Fi, local HTTP OTA,
   and rollback. Add functionality within the user's request. The first product
   version will provide current readings and controls through HeishaMon, without
