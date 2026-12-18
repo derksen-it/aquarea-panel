@@ -83,7 +83,7 @@ static bool storage_load(char *host, size_t capacity, const char *key, const cha
 {
     host[0] = 0;
     char path[4096];
-    if (!settings_path(path, sizeof(path) - 7)) return false;
+    if (!settings_path(path, sizeof(path) - strlen(suffix))) return false;
     strcat(path, suffix);
     FILE *file = fopen(path, "r");
     if (!file) return errno == ENOENT;
@@ -110,7 +110,7 @@ static bool storage_load(char *host, size_t capacity, const char *key, const cha
 static bool storage_save(const char *host, const char *key, const char *suffix)
 {
     char path[4096], temporary[4120], directory[4096];
-    if (!settings_path(path, sizeof(path) - 7)) return false;
+    if (!settings_path(path, sizeof(path) - strlen(suffix))) return false;
     strcat(path, suffix);
     strcpy(directory, path);
     char *slash = strrchr(directory, '/');
@@ -163,6 +163,14 @@ bool panel_settings_powerful_save(const char *value) { return storage_save(value
 
 bool panel_settings_powerful_stop_load(char *value, size_t capacity) { return storage_load(value, capacity, "powerful_stop", ".stop"); }
 bool panel_settings_powerful_stop_save(const char *value) { return storage_save(value, "powerful_stop", ".stop"); }
+bool panel_settings_cv_step_load(bool up, char *value, size_t capacity)
+{
+    return storage_load(value, capacity, up ? "cv_step_up" : "cv_step_down", up ? ".cvstepup" : ".cvstepdown");
+}
+bool panel_settings_cv_step_save(bool up, const char *value)
+{
+    return storage_save(value, up ? "cv_step_up" : "cv_step_down", up ? ".cvstepup" : ".cvstepdown");
+}
 bool panel_settings_cv_margin_load(char *value, size_t capacity) { return storage_load(value, capacity, "cv_margin", ".margin"); }
 bool panel_settings_cv_margin_save(const char *value) { return storage_save(value, "cv_margin", ".margin"); }
 

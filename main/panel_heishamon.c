@@ -26,6 +26,8 @@ static bool offsets_dirty;
 static panel_flow_min_t flow_min;
 static bool flow_min_dirty;
 static bool powerful_start_enabled = true, powerful_stop_enabled = true;
+static int cv_step_up = PANEL_CV_STEP_UP_DEFAULT;
+static int cv_step_down = PANEL_CV_STEP_DOWN_DEFAULT;
 static int cv_margin = PANEL_CV_MARGIN_DEFAULT;
 static int powerful_stop = PANEL_POWERFUL_STOP_DEFAULT;
 static struct { panel_tank_goal_t value; bool publish, dirty, published_this_session; } tank_goal;
@@ -261,6 +263,15 @@ void panel_room_set_curve_auto(bool enabled)
     pthread_mutex_unlock(&mutex);
 }
 
+void panel_room_set_cv_step(bool up, int minutes)
+{
+    if (minutes < 1 || minutes > PANEL_CV_STEP_MAX_MINUTES) return;
+    pthread_mutex_lock(&mutex);
+    if (up) cv_step_up = minutes;
+    else cv_step_down = minutes;
+    pthread_mutex_unlock(&mutex);
+}
+
 void panel_room_set_cv_margin(int tenths)
 {
     pthread_mutex_lock(&mutex);
@@ -477,7 +488,12 @@ static bool external_receive_locked(panel_room_snapshot_t *source, const char *t
             if (reset) ++stable_reset;
             // Equal reports keep the pending rise. Multiple rises coalesce.
             if (reset || replay || !curve_auto || curve_sync_pending) room_rise = 0;
-            else if (value > source->temperature.value) room_rise = ++revision;
+            else if (value > source->temperature.value) {
+                // A rise exactly 0.1 °C below target is still too early to slow down.
+                panel_hm_reading_t goal = *target_model.selected ? target_model.temperature : local_room_target;
+                bool near_target = goal.known && value > (lroundf(goal.value * 10) - 1) / 10.0f;
+                room_rise = near_target ? ++revision : 0;
+            }
         }
         source->temperature = reading;
         if (target && valid) shared_target_tenths = (int)lroundf(value * 10);
@@ -667,6 +683,7 @@ void panel_target_restore_local(int tenths, bool known)
     panel_hm_reading_t restored = {.known = known, .value = known ? tenths / 10.0f : 0};
     if (!*target_model.selected &&
         (restored.known != local_room_target.known || restored.value != local_room_target.value)) {
+        room_rise = 0;
         ++room_control_revision;
     }
     powerful_edit = 0;
@@ -684,6 +701,8 @@ void panel_room_control_input(panel_room_control_input_t *input)
     input->room_rise = room_rise;
     input->powerful_edit = powerful_edit;
     input->powerful_stop_tenths = powerful_stop;
+    input->cv_step_up_minutes = cv_step_up;
+    input->cv_step_down_minutes = cv_step_down;
     input->cv_margin_tenths = cv_margin;
     input->curve_auto = curve_auto;
     input->curve_sync_pending = curve_sync_pending;

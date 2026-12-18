@@ -229,8 +229,15 @@ only if the user explicitly requests it.
   manual CV stops, reboots, MQTT reconnects, master changes and missed
   confirmations. Require live off-state feedback. Re-evaluate the current
   demand and retry an unchanged switch or restore after 30 seconds if needed.
-  Regular corrections retain the five-minute interval. Never infer success
+  Regular corrections use the intervals below. Never infer success
   or learn a stop offset from an unconfirmed command.
+- Hidden shared preferences `cv_step_up` (default 15) and `cv_step_down`
+  (default 10) control regular Auto steps on all platforms. Use 1–1440
+  whole minutes as decimal strings in NVS and retained MQTT under
+  `heisha_panel/<prefix>/`. Desktop and Android use `.cvstepup` and
+  `.cvstepdown`. Desktop arguments `--offset-up-minutes` and
+  `--offset-down-minutes` each count as an explicit edit even when equal
+  to local storage. Keep elapsed time on edits and recheck before dispatch.
 - The hidden shared preference `cv_offsets` stores restart shifts for 5.0–35.0 °C
   room targets at 0.1 °C resolution, default 0 K throughout. Store in NVS
   `cv_offsets` or desktop/Android `.cvoffsets` and retain on MQTT under
@@ -240,7 +247,7 @@ only if the user explicitly requests it.
   Adjust conflicting entries so shifts never decrease with increasing targets.
   Restore the current target's shift before restarting
   CV. Require live TOP27 confirmation. Only this restore may jump
-  multiple K. Restart the five-minute timer when CV resumes.
+  multiple K. Restart regular step timing when CV resumes.
   Revalidate queued restores against the current target at dispatch. A discarded
   restore must not block a replacement with the same shift. After publication,
   recompute the required shift after target changes and timeouts. Before
@@ -265,16 +272,18 @@ only if the user explicitly requests it.
   the old running timer. Ignore delayed older deadlines.
   Recheck at dispatch. Preserve downward steps, pre-start shift restoration
   and manual controls. Test both Heat and Heat + Tank in test_tank_control.py.
-- Compare unrounded readings. A live rise from the selected room sensor
-  requests one downward step even below or exactly at target. Keep the
-  pending rise in RAM across equal readings, coalesce additional rises
-  and cancel on a drop or loss of eligibility. Recheck at dispatch and
+- Compare unrounded readings. A live rise requests one downward step
+  only when the new reading is strictly above the effective target minus
+  0.1 °C. At 18.9 °C with a 19.0 °C target, keep the normal upward rule.
+  Keep a qualifying rise in RAM across equal readings, coalesce further
+  rises and cancel on a drop, target change or loss of eligibility. Recheck at dispatch and
   consume only the rise covered by the sent step. Stop CV first above
   the stop margin. Otherwise, without a pending rise, move toward +5 K
   below target, hold at equality and move toward −5 K above target.
-  Wait five minutes after becoming eligible and at least five minutes
-  between regular steps. Take one
-  1 K step from live TOP27 feedback, including after target crossings,
+  From eligibility or the last regular dispatch, wait `cv_step_up` minutes for
+  +1 K and `cv_step_down` minutes for −1 K. Use the next step's direction without
+  restarting the timer on reversals. Reject a queued step if TOP27 changed
+  before dispatch. Take one 1 K step from live TOP27 feedback after target crossings,
   weather changes and changes to the learned minimum. Avoid catch-up steps.
   Track replay per parameter. Only a live MQTT revision can confirm
   any command, including Powerful, Quiet, heating control and tank targets.

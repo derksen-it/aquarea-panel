@@ -425,6 +425,8 @@ and Bluetooth **Share** checkboxes. Panels share the settings below under
 | `room_sensor` | Room temperature topic or `None` |
 | `target_topic` | External room target topic or `None` |
 | `room_target` | Panel room target in °C, e.g. `20.5` |
+| `cv_step_up` | Minimum wait before an automatic +1 K step, 1–1440 whole minutes, default `15`. |
+| `cv_step_down` | Minimum wait before an automatic −1 K step, 1–1440 whole minutes, default `10`. |
 | `cv_margin` | Auto stop and restart margin in °C, 0.1–30.0, default `0.2`. |
 | `powerful_start_on` | Automatic Powerful start, 1 for On or 0 for Off |
 | `powerful_stop_on` | Automatic Powerful stop, 1 for On or 0 for Off |
@@ -638,8 +640,12 @@ Auto defaults to Off and is shared across panels. The master adjusts the heating
 is heating the house or waiting for the compressor to start in Heat or
 Heat + Tank mode. Corrections pause during tank heating and defrost.
 
-The master waits five minutes before the first automatic step and at least
-five minutes between steps. Each step changes the reported shift by 1 K.
+The next automatic step determines the minimum wait. By default, the master waits
+15 minutes to raise the shift by 1 K and 10 minutes to lower it by 1 K.
+Time runs from the last automatic step, or from the moment control becomes
+eligible for the first step. Changing direction or editing either interval
+keeps the elapsed time.
+
 Auto can lower the shift but cannot raise it for 30 minutes after space
 heating starts, manually or automatically. Each compressor restart while
 space heating is enabled starts a fresh 30-minute wait, even if an earlier
@@ -652,7 +658,7 @@ The master shares the end of this wait as a retained UTC timestamp in
 milliseconds on `heisha_panel/<prefix>/cv_warmup_until`. A new master
 uses the remaining time. The master clears the topic when heating stops
 or the wait ends. A panel that starts with heating already on and no shared
-deadline follows the usual five-minute interval. Sharing requires a
+deadline follows the configured wait for each direction. Sharing requires a
 synchronized clock. A locally observed start always starts the timer,
 even while the clock is synchronizing.
 
@@ -660,7 +666,7 @@ While space heating is enabled, the master uses the following rules.
 
 | Room temperature | Automatic action |
 | --- | --- |
-| Rising to or below target | Decrease once toward −5 K |
+| Rising to target or less than 0.1 °C below it | Decrease once toward −5 K |
 | Below target with no pending rise | Increase toward +5 K after the 30-minute wait |
 | At target with no pending rise | Hold the current shift |
 | Above target by up to and including the margin | Decrease toward −5 K |
@@ -688,18 +694,19 @@ If a switch or restore request goes unconfirmed, the master checks demand
 and the reported pump state again. It can repeat the same request after
 30 seconds. Only fresh feedback confirms a change. The master verifies the
 current shift before enabling heating. After a CV restart, decreases can
-resume after five minutes. Increases must wait 30 minutes from the latest
-CV or compressor start. Each step uses the last reported correction.
+resume after the configured downward interval. Increases require both the
+upward interval and 30 minutes since the latest CV or compressor start. Each step uses the last reported correction.
 
-For example, with a 20 °C target, a rise from 18.0 to 18.1 °C changes
-the next step from +1 K to −1 K. If five minutes have already passed,
-the master can take that step immediately. Otherwise it remembers the rise
-until the interval ends. Equal readings keep it pending. Further rises
-before the step count as one, and a drop cancels it. After that step, a
-steady reading below target calls for +1 K at the next interval.
+With a 19.0 °C target, a rise from 18.8 to 18.9 °C leaves the normal
+upward rule in effect. Only readings strictly above 18.9 °C can trigger
+a decrease. A rise to 18.91 °C qualifies even if the display rounds it
+to 18.9 °C. With a sensor reporting tenths, the first qualifying reading
+is 19.0 °C. The master remembers a qualifying rise until the downward
+interval expires. Equal readings keep it pending. Additional rises count
+as one, and a drop or a change of target cancels it.
 
 The master uses live MQTT feedback and never sends catch-up steps.
-A new master waits five minutes before its first step. The same rules apply
+A new master starts a fresh wait for its first step. The same rules apply
 day and night.
 
 **Learned flow minimum** in **Heat pump details → Water temperatures** shows
@@ -1026,6 +1033,19 @@ From the project directory:
 ```
 
 You can also build with `./build.sh` (desktop is the default).
+
+To change the automatic curve shift intervals, pass either or both options
+in whole minutes (1–1440). This example changes the wait to 20 minutes for
++1 K and 8 minutes for −1 K.
+
+```bash
+./build/desktop/heisha_panel_desktop --offset-up-minutes 20 --offset-down-minutes 8
+```
+
+These settings have no UI controls. An explicit argument overrides the
+retained value at startup, even when the desktop is a follower. Each panel
+saves the new value locally and the broker retains it for future starts.
+Omit either option to keep that direction's shared setting.
 
 To set the absolute zone 1 curve shift once at startup, use an integer
 from −5 to +5 K. For example, this requests −5 K from the connected pump.

@@ -113,6 +113,7 @@ static panel_flow_min_t minimum(void) {
     panel_room_control_input(&room);
     return room.flow_min;
 }
+static const uint64_t up_wait = 15 * 60000, down_wait = 10 * 60000, warmup = 30 * 60000;
 static void flow_case(const char *name) {
     const uint64_t hour = 3600000;
     const char *shift = "SetZ1HeatRequestTemperature";
@@ -129,7 +130,7 @@ static void flow_case(const char *name) {
         feedback("Compressor_Freq","0"); tick();
         assert(!minimum().tenths);
         panel_flow_min_restore((panel_flow_min_t){340,0});
-        room_reading("20.1"); now_ms+=300000; tick(); expect(0,shift,-1);
+        room_reading("20.1"); now_ms+=down_wait; tick(); expect(0,shift,-1);
         panel_hm_snapshot_t view; panel_heishamon_snapshot(now_ms,&view);
         assert(panel_control_validate_curve_shift(&view,-1));
         panel_room_control_input_t room; panel_room_control_input(&room);
@@ -161,10 +162,10 @@ static void flow_case(const char *name) {
         // +5 K is still below the floor. Three hours here cannot justify a lower floor.
         panel_flow_min_restore((panel_flow_min_t){310,0});
         feedback("Outside_Temp","15"); room_reading("20.1"); room_reading("20.0"); tick();
-        now_ms+=300000; tick(); assert(!sends);
+        now_ms+=up_wait; tick(); assert(!sends);
         room_reading("20.1");
         for (int v=1; v<=5; ++v) {
-            now_ms+=300000; tick(); expect(v-1,shift,v); confirm();
+            now_ms+=up_wait; tick(); expect(v-1,shift,v); confirm();
         }
         feedback("Z1_Water_Target_Temp","30"); tick();
         now_ms+=3*hour; tick(); assert(minimum().tenths==310 && sends==5);
@@ -192,22 +193,21 @@ static void flow_case(const char *name) {
     }
     if (strcmp(name,"curve_flow_night")) clock_utc += 43200;
     feedback("Compressor_Freq","0"); tick(); assert(!sends);
-    now_ms+=300000; tick(); expect(0,shift,1);
+    now_ms+=up_wait; tick(); expect(0,shift,1);
     assert(minimum().tenths==314 && !minimum().lowered_at);
     panel_hm_snapshot_t view; panel_heishamon_snapshot(now_ms,&view);
     assert(panel_control_validate_curve_shift(&view,1));
     if (!strcmp(name,"curve_flow_inflight")) {
         room_reading("20.1"); feedback("Outside_Temp","0"); tick(); assert(sends==1);
         confirm(); tick(); assert(sends==1);
-        now_ms+=300000; tick(); expect(1,shift,0); confirm();
+        now_ms+=down_wait; tick(); expect(1,shift,0); confirm();
         assert(sends==2 && minimum().tenths==314);
         return;
     }
     if (!strcmp(name,"curve_flow_cancel")) {
         room_reading("20.1"); feedback("Outside_Temp","0"); panel_heishamon_snapshot(now_ms,&view);
         assert(!panel_control_validate_curve_shift(&view,1));
-        tick(); assert(sends==1);
-        now_ms+=300000; tick(); expect(1,shift,-1);
+        tick(); expect(1,shift,-1);
         return;
     }
     if (!strcmp(name,"curve_flow_dispatch")) {
@@ -215,18 +215,18 @@ static void flow_case(const char *name) {
         assert(panel_control_validate_curve_shift(&view,1));
         panel_room_control_input_t input; panel_room_control_input(&input);
         assert(!panel_curve_allowed(&view,&input,4));
-        confirm(); now_ms+=300000; tick(); expect(1,shift,2);
+        confirm(); now_ms+=up_wait; tick(); expect(1,shift,2);
         return;
     }
     confirm(); tick(); assert(sends==1);
     feedback("Compressor_Freq","0"); tick(); assert(sends==1 && minimum().tenths==314);
     if (!strcmp(name,"curve_flow_weather")) {
         feedback("Z1_Heat_Request_Temp","-2"); tick(); assert(sends==1);
-        now_ms+=300000; tick(); expect(1,shift,-1); confirm();
+        now_ms+=up_wait; tick(); expect(1,shift,-1); confirm();
         feedback("Outside_Temp","15"); tick(); assert(sends==2);
-        now_ms+=300000; tick(); expect(2,shift,0); confirm();
+        now_ms+=up_wait; tick(); expect(2,shift,0); confirm();
         room_reading("20.1"); feedback("Outside_Temp","0"); tick(); assert(sends==3);
-        now_ms+=300000; tick(); expect(3,shift,-1); confirm();
+        now_ms+=down_wait; tick(); expect(3,shift,-1); confirm();
         assert(minimum().tenths==314);
         return;
     }
@@ -235,8 +235,8 @@ static void flow_case(const char *name) {
     feedback("Compressor_Freq","30"); tick();
     if (!strcmp(name,"curve_flow_night")) {
         feedback("Compressor_Freq","0"); tick(); assert(sends==1);
-        now_ms+=300000; tick(); assert(sends==1);
-        now_ms+=1500000; tick(); expect(1,shift,2);
+        now_ms+=up_wait; tick(); assert(sends==1);
+        now_ms+=warmup-up_wait; tick(); expect(1,shift,2);
         confirm(); tick(); assert(minimum().tenths==324);
         return;
     }
@@ -254,8 +254,8 @@ static void flow_case(const char *name) {
     assert(minimum().tenths==304 && minimum().lowered_at==clock_utc);
     room_reading("20.1"); tick(); expect(1,shift,0); confirm(); tick();
     feedback("Outside_Temp","11"); tick(); assert(sends==2);
-    now_ms+=300000; tick(); expect(2,shift,1); confirm();
-    now_ms+=300000; tick(); expect(3,shift,2); confirm();
+    now_ms+=up_wait; tick(); expect(2,shift,1); confirm();
+    now_ms+=up_wait; tick(); expect(3,shift,2); confirm();
     feedback("Z1_Water_Target_Temp","31"); tick();
     now_ms+=3*hour; clock_utc+=86399; tick(); assert(minimum().tenths==304 && sends==4);
     ++clock_utc; tick(); expect(4,shift,1); assert(minimum().tenths==294);
@@ -272,24 +272,40 @@ static void curve_case(const char *name) {
     panel_room_set_curve_auto(true);
     tick(); assert(!sends && !panel_control_adjust_curve(1));
     if (!strncmp(name, "curve_flow_", 11)) { flow_case(name); return; }
-    const uint64_t interval = 300000, warmup = 1800000;
+    if (!strcmp(name,"curve_intervals")) {
+        now_ms+=60000;
+        panel_room_set_cv_step(true,2);
+        panel_room_set_cv_step(false,1);
+        now_ms+=59999; tick(); assert(!sends);
+        ++now_ms; tick(); expect(0,shift,1);
+        panel_room_set_cv_step(true,3);
+        panel_hm_snapshot_t view; panel_heishamon_snapshot(now_ms,&view);
+        assert(!panel_control_validate_curve_shift(&view,1));
+        ++confirmed; // Discard the cancelled request in the fake broker.
+        now_ms+=59999; tick(); assert(sends==1);
+        ++now_ms; tick(); expect(1,shift,1); confirm();
+        room_reading("20.1");
+        now_ms+=59998; tick(); assert(sends==2);
+        ++now_ms; tick(); expect(2,shift,0);
+        return;
+    }
     if (!strcmp(name,"curve_compressor_heat") || !strcmp(name,"curve_compressor_both")) {
         if (!strcmp(name,"curve_compressor_heat")) feedback("Operating_Mode_State","0");
         feedback("Compressor_Freq","0");
         feedback("Compressor_Freq","24");
-        now_ms+=interval; tick(); assert(!sends);
+        now_ms+=down_wait; tick(); assert(!sends);
         room_reading("20.0"); tick(); expect(0,shift,-1); confirm();
         room_reading("19.8");
         // A second restart extends the wait, a speed change does not.
         feedback("Compressor_Freq","0"); feedback("Compressor_Freq","15");
         uint64_t restarted=now_ms;
-        now_ms+=interval; feedback("Compressor_Freq","32"); tick(); assert(sends==1);
+        now_ms+=up_wait; feedback("Compressor_Freq","32"); tick(); assert(sends==1);
         now_ms=restarted+warmup-1; tick(); assert(sends==1);
         ++now_ms; tick(); expect(1,shift,0);
         return;
     }
     if (!strcmp(name,"curve_compressor_dispatch")) {
-        now_ms+=interval; tick(); expect(0,shift,1);
+        now_ms+=up_wait; tick(); expect(0,shift,1);
         feedback("Compressor_Freq","0"); feedback("Compressor_Freq","1");
         panel_hm_snapshot_t view; panel_heishamon_snapshot(now_ms,&view);
         assert(!panel_control_validate_curve_shift(&view,1));
@@ -302,7 +318,7 @@ static void curve_case(const char *name) {
         assert(panel_heishamon_receive_mqtt(topic,"0",1,now_ms,true));
         feedback("Compressor_Freq","23");
         feedback("Compressor_Freq","bad"); feedback("Compressor_Freq","15");
-        now_ms+=interval; tick(); expect(0,shift,1);
+        now_ms+=up_wait; tick(); expect(0,shift,1);
         return;
     }
     if (!strcmp(name,"curve_missed_restart")) {
@@ -352,18 +368,19 @@ static void curve_case(const char *name) {
         const char *deadline="1735690320000";
         assert(panel_heishamon_receive_mqtt(topic,deadline,13,now_ms,true));
         assert(!panel_cv_warmup_sync(now_ms,0,&end));
-        now_ms+=interval; tick(); assert(!sends);
-        assert(panel_cv_warmup_sync(now_ms,utc+interval,&end) && end==utc+720000);
+        now_ms+=down_wait; tick(); assert(!sends);
+        assert(panel_cv_warmup_sync(now_ms,utc+down_wait,&end) && end==utc+720000);
         assert(panel_heishamon_receive_mqtt(topic,deadline,13,now_ms,true));
-        now_ms+=720000-interval-1; tick(); assert(!sends);
-        ++now_ms; tick(); expect(0,shift,1);
+        now_ms+=720000-down_wait-1; tick(); assert(!sends);
+        ++now_ms; tick(); assert(!sends);
         assert(panel_cv_warmup_sync(now_ms,utc+720000,&end) && !end);
         panel_heishamon_snapshot(now_ms,&view); assert(!view.cv_warming_up);
+        now_ms+=up_wait-720000; tick(); expect(0,shift,1);
         return;
     }
     if (!strcmp(name,"curve_warmup") || !strcmp(name,"curve_warmup_dispatch")) {
         bool queued = !strcmp(name,"curve_warmup_dispatch");
-        if (queued) { now_ms+=interval; tick(); expect(0,shift,1); }
+        if (queued) { now_ms+=up_wait; tick(); expect(0,shift,1); }
         feedback("Heatpump_State","0");
         feedback("Heatpump_State","1");
         if (queued) {
@@ -372,10 +389,10 @@ static void curve_case(const char *name) {
             return;
         }
         uint64_t started = now_ms;
-        now_ms+=interval; tick(); assert(!sends);
+        now_ms+=down_wait; tick(); assert(!sends);
         room_reading("20.0"); tick(); expect(0,shift,-1); confirm();
         room_reading("19.8"); feedback("Operating_Mode_State","0");
-        now_ms+=interval; tick(); assert(sends==1);
+        now_ms+=down_wait; tick(); assert(sends==1);
         feedback("Heatpump_State","1");
         now_ms=started+warmup-1; tick(); assert(sends==1);
         ++now_ms; tick(); expect(1,shift,0);
@@ -422,7 +439,7 @@ static void curve_case(const char *name) {
         expect(0,"SetOperationMode",3); confirm();
         room_reading("19.8"); tick(); expect(1,"SetOperationMode",4); confirm();
         now_ms+=warmup; tick(); expect(2,shift,5); confirm();
-        now_ms+=interval; tick(); assert(sends==3);
+        now_ms+=up_wait; tick(); assert(sends==3);
         room_reading("20.3"); tick(); expect(3,"SetOperationMode",3); confirm();
         feedback("Z1_Heat_Request_Temp","0");
         room_reading("19.8"); tick(); expect(4,shift,5); confirm();
@@ -477,7 +494,7 @@ static void curve_case(const char *name) {
             return;
         }
         confirm(); tick(); panel_room_control_input(&room); assert(room.saved_offset==-3);
-        room_reading("19.81"); now_ms+=interval; tick(); assert(sends==1);
+        room_reading("19.81"); now_ms+=up_wait; tick(); assert(sends==1);
         if (!strcmp(name,"curve_cycle_handover")) ++panel_master_test_generation;
         if (!strcmp(name,"curve_cycle_manual")) assert(panel_control_set_function(false,false));
         if (!strcmp(name,"curve_cycle_toggle")) {
@@ -594,11 +611,11 @@ static void curve_case(const char *name) {
         feedback("Powerful_Mode_Time","0");
         panel_target_local(215); tick(); expect(0,"SetPowerfulMode",3); confirm();
         tick(); assert(sends==1);
-        now_ms+=interval; tick(); expect(1,shift,1); confirm();
+        now_ms+=up_wait; tick(); expect(1,shift,1); confirm();
         room_reading("21.0"); tick(); expect(2,"SetPowerfulMode",0); confirm();
         room_reading("21.5"); tick(); assert(sends==3);
-        now_ms+=interval; tick(); expect(3,shift,0); confirm();
-        now_ms+=interval; tick(); assert(sends==4);
+        now_ms+=down_wait; tick(); expect(3,shift,0); confirm();
+        now_ms+=up_wait; tick(); assert(sends==4);
         return;
     }
     if (!strcmp(name,"curve_all_offsets")) {
@@ -610,13 +627,36 @@ static void curve_case(const char *name) {
             for (int i=0; i<7; ++i) {
                 room_reading(readings[i]);
                 panel_room_control_input_t room; panel_room_control_input(&room);
-                assert((room.room_rise != 0) == (i > 0));
-                int goal = i == 0 ? 5 : -5;
+                assert((room.room_rise != 0) == (i >= 2));
+                int goal = i < 2 ? 5 : -5;
                 int next = current==goal ? current : current + (current<goal ? 1 : -1);
                 for (int candidate=-5; candidate<=5; ++candidate)
                     assert(panel_curve_allowed(&view,&room,candidate)==(i!=6 && candidate==next && current!=next));
             }
         }
+        return;
+    }
+    if (!strcmp(name,"curve_delayed_dispatch")) {
+        room_reading("20.1"); now_ms+=down_wait; tick(); expect(0,shift,-1);
+        now_ms+=4000;
+        panel_hm_snapshot_t view; panel_heishamon_snapshot(now_ms,&view);
+        assert(panel_control_validate_curve_shift(&view,-1));
+        uint64_t dispatched=now_ms;
+        confirm(); room_reading("19.8");
+        now_ms=dispatched+down_wait; tick(); assert(sends==1);
+        now_ms=dispatched+up_wait-1; tick(); assert(sends==1);
+        ++now_ms; tick(); expect(1,shift,0);
+        return;
+    }
+    if (!strcmp(name,"curve_reverse_dispatch")) {
+        room_reading("20.1"); now_ms+=down_wait; tick(); expect(0,shift,-1);
+        // The queued -1 would now increase the live shift from -2 after only ten minutes.
+        feedback("Z1_Heat_Request_Temp","-2"); room_reading("19.8");
+        panel_hm_snapshot_t view; panel_heishamon_snapshot(now_ms,&view);
+        assert(!panel_control_validate_curve_shift(&view,-1));
+        // No step was sent. Only the difference between the two intervals remains.
+        now_ms+=up_wait-down_wait-1; tick(); assert(sends==1);
+        ++now_ms; tick(); expect(1,shift,-1);
         return;
     }
     if (!strcmp(name,"curve_full_range")) {
@@ -625,6 +665,7 @@ static void curve_case(const char *name) {
             for (int step=1; step<=10; ++step) {
                 int count=sends;
                 room_reading(sign>0 ? "19.8" : "20.2"); tick();
+                uint64_t interval = sign > 0 ? up_wait : down_wait;
                 now_ms+=step==1 && sign==1 ? interval-1 : interval-2;
                 room_reading(sign>0 ? "12" : "20.19"); tick(); assert(sends==count);
                 ++now_ms; tick(); expect(count,shift,sign*(step-5)); confirm();
@@ -634,63 +675,76 @@ static void curve_case(const char *name) {
         return;
     }
     if (!strcmp(name,"curve_target_change")) {
-        room_reading("18"); now_ms+=interval; tick(); expect(0,shift,1); confirm();
+        room_reading("18"); now_ms+=up_wait; tick(); expect(0,shift,1); confirm();
         panel_target_local(175); room_reading("17.7"); tick(); assert(sends==1);
-        now_ms+=interval-1; tick(); assert(sends==1);
+        now_ms+=down_wait-1; tick(); assert(sends==1);
         ++now_ms; tick(); expect(1,shift,0);
         return;
     }
     if (!strcmp(name,"curve_unconfirmed")) {
-        now_ms+=interval; tick(); expect(0,shift,1);
+        now_ms+=up_wait; tick(); expect(0,shift,1);
         const char *topic="pump/main/Z1_Heat_Request_Temp";
         assert(panel_heishamon_receive_mqtt(topic,"1",1,++now_ms,true));
         tick(); assert(state().busy);
-        now_ms+=interval; tick(); tick(); assert(!state().busy && sends==1);
+        now_ms+=up_wait; tick(); tick(); assert(!state().busy && sends==1);
         feedback("Z1_Heat_Request_Temp","1"); tick(); expect(1,shift,2);
-        now_ms+=interval; tick(); tick(); expect(2,shift,2);
+        now_ms+=up_wait; tick(); tick(); expect(2,shift,2);
         return;
     }
     if (!strcmp(name,"curve_takeover") || !strcmp(name,"curve_boundary_pause")) {
         feedback("Z1_Heat_Request_Temp","-3"); room_reading("20.1");
         bool pause=!strcmp(name,"curve_boundary_pause");
         if (pause) feedback("Defrosting_State","1"); else panel_master_test_allowed=false;
-        tick(); now_ms+=interval*2; tick(); assert(!sends);
+        tick(); now_ms+=up_wait*2; tick(); assert(!sends);
         if (pause) feedback("Defrosting_State","0");
         else { panel_master_test_allowed=true; ++panel_master_test_generation; }
-        tick(); now_ms+=interval-1; tick(); assert(!sends);
+        tick(); now_ms+=down_wait-1; tick(); assert(!sends);
         ++now_ms; tick(); expect(0,shift,-4); confirm();
         room_reading("17"); tick(); assert(sends==1);
-        now_ms+=interval; tick(); expect(1,shift,-3);
+        now_ms+=up_wait; tick(); expect(1,shift,-3);
         return;
     }
     if (!strcmp(name,"curve_fluctuations")) {
         feedback("Z1_Heat_Request_Temp","5");
-        for (int i=0; i<30; ++i) {
+        for (int i=0; i<60; ++i) {
             room_reading("20.2"); now_ms+=5000; tick();
             room_reading("19.8"); now_ms+=4999; tick(); assert(!sends);
         }
-        room_reading("20"); now_ms+=30; tick(); expect(0,shift,4); confirm();
-        room_reading("20.1"); now_ms+=interval*3; tick(); expect(1,shift,3); confirm();
+        room_reading("20"); now_ms+=60; tick(); expect(0,shift,4); confirm();
+        room_reading("20.1"); now_ms+=up_wait*3; tick(); expect(1,shift,3); confirm();
         tick(); assert(sends==2);
         return;
     }
+    if (!strcmp(name,"curve_rise_boundary")) {
+        panel_target_receive_local(190,true);
+        room_reading("18.8"); tick();
+        now_ms+=down_wait; room_reading("18.9"); tick(); assert(!sends);
+        now_ms+=up_wait-down_wait; tick(); expect(0,shift,1); confirm();
+        room_reading("18.91"); now_ms+=down_wait; tick(); expect(1,shift,0);
+        panel_target_receive_local(191,false);
+        panel_hm_snapshot_t view; panel_heishamon_snapshot(now_ms,&view);
+        assert(!panel_control_validate_curve_shift(&view,0));
+        panel_room_control_input_t room; panel_room_control_input(&room);
+        assert(!room.room_rise);
+        return;
+    }
     if (!strcmp(name,"curve_rise")) {
-        room_reading("18.0"); now_ms+=interval; tick(); expect(0,shift,1); confirm();
-        now_ms+=5000; room_reading("18.1"); tick();
-        room_reading("18.2"); tick(); room_reading("18.2");
-        now_ms+=interval-5002; tick(); assert(sends==1);
+        room_reading("18.0"); now_ms+=up_wait; tick(); expect(0,shift,1); confirm();
+        now_ms+=5000; room_reading("19.91"); tick();
+        room_reading("19.92"); tick(); room_reading("19.92");
+        now_ms+=down_wait-5002; tick(); assert(sends==1);
         ++now_ms; tick(); expect(1,shift,0);
         panel_hm_snapshot_t view; panel_heishamon_snapshot(now_ms,&view);
         assert(panel_control_validate_curve_shift(&view,0)); confirm();
-        room_reading("18.2"); now_ms+=interval; tick(); expect(2,shift,1); confirm();
-        room_reading("18.3"); tick(); room_reading("18.25");
-        now_ms+=interval; tick(); expect(3,shift,2);
+        room_reading("19.92"); now_ms+=up_wait; tick(); expect(2,shift,1); confirm();
+        room_reading("19.93"); tick(); room_reading("19.925");
+        now_ms+=up_wait; tick(); expect(3,shift,2);
         return;
     }
     if (!strcmp(name,"curve_rise_late")) {
         feedback("Z1_Heat_Request_Temp","5");
-        room_reading("18.0"); now_ms+=interval*2; tick(); assert(!sends);
-        room_reading("18.01"); tick(); expect(0,shift,4);
+        room_reading("18.0"); now_ms+=up_wait*2; tick(); assert(!sends);
+        room_reading("19.91"); tick(); expect(0,shift,4);
         panel_hm_snapshot_t view; panel_heishamon_snapshot(now_ms,&view);
         room_reading("18.0"); assert(!panel_control_validate_curve_shift(&view,4));
         return;
@@ -700,10 +754,10 @@ static void curve_case(const char *name) {
         for (int current=-5; current<=5; ++current) {
             char value[8]; snprintf(value,sizeof(value),"%d",current);
             feedback("Z1_Heat_Request_Temp",value);
-            tick(); now_ms+=interval; tick(); assert(!sends);
+            tick(); now_ms+=up_wait; tick(); assert(!sends);
         }
         room_reading("20.01"); tick(); expect(0,shift,4); confirm();
-        room_reading("20"); now_ms+=interval*3; tick(); assert(sends==1);
+        room_reading("20"); now_ms+=up_wait*3; tick(); assert(sends==1);
         room_reading("19.99"); tick(); expect(1,shift,5);
         return;
     }
@@ -727,14 +781,14 @@ static void curve_case(const char *name) {
     }
     if (!strncmp(name,"curve_floor_",12)) {
         panel_flow_min_restore((panel_flow_min_t){280,0});
-        room_reading("20.2"); now_ms+=interval; tick(); assert(!sends);
+        room_reading("20.2"); now_ms+=down_wait; tick(); assert(!sends);
         feedback("Z1_Heat_Curve_Target_High_Temp","52");
         feedback("Z1_Heat_Curve_Target_Low_Temp","25");
         feedback("Z1_Heat_Curve_Outside_High_Temp","15");
         feedback("Z1_Heat_Curve_Outside_Low_Temp","-10");
         feedback("Outside_Temp","10"); tick(); expect(0,shift,-1); confirm();
-        now_ms+=interval; tick(); expect(1,shift,-2); confirm();
-        room_reading("20.19"); now_ms+=interval; tick(); assert(sends==2);
+        now_ms+=down_wait; tick(); expect(1,shift,-2); confirm();
+        room_reading("20.19"); now_ms+=down_wait; tick(); assert(sends==2);
         room_reading("20.2"); tick(); expect(2,shift,-3);
         panel_hm_snapshot_t view; panel_heishamon_snapshot(now_ms,&view);
         assert(panel_control_validate_curve_shift(&view,-3));
@@ -749,7 +803,7 @@ static void curve_case(const char *name) {
             // then reverse immediately after -5 K feedback, without jumping.
             const int steps[] = {-4, -5, -4, -3, -2};
             for (int i=0; i<5; ++i) {
-                uint64_t due = now_ms + interval;
+                uint64_t due = now_ms + (i < 2 ? down_wait : up_wait);
                 confirm();
                 if (i==2) { room_reading("20.19"); tick(); }
                 now_ms=due-1; tick(); assert(sends==3+i);
@@ -758,39 +812,39 @@ static void curve_case(const char *name) {
                 assert(panel_control_validate_curve_shift(&view,steps[i]));
             }
             confirm();
-            now_ms+=interval; tick(); assert(sends==8);
+            now_ms+=up_wait; tick(); assert(sends==8);
             assert(minimum().tenths==280 && !minimum().lowered_at);
             return;
         }
         confirm();
         assert(minimum().tenths==280 && !minimum().lowered_at);
         room_reading("20.19"); tick(); assert(sends==3);
-        now_ms+=interval; tick(); expect(3,shift,-2); confirm();
+        now_ms+=up_wait; tick(); expect(3,shift,-2); confirm();
         room_reading("20.21");
         panel_room_control_input_t room; panel_room_control_input(&room);
         assert(panel_room_too_warm(&room));
         // Even with a wider stop margin the exception is exactly +0.2 C.
         panel_room_set_cv_margin(4);
-        now_ms+=interval; tick(); assert(sends==4);
+        now_ms+=up_wait; tick(); assert(sends==4);
         feedback("Outside_Temp","0"); tick(); expect(4,shift,-3); confirm();
         return;
     }
-    room_reading("19.8"); now_ms+=interval; tick(); expect(0,shift,1);
+    room_reading("19.8"); now_ms+=up_wait; tick(); expect(0,shift,1);
     if (!strcmp(name,"curve_timeout")) {
+        panel_control_cv_sent(sent[0].deadline, sent[0].session);
         now_ms+=16000; tick(); tick(); assert(!state().busy && sends==1);
-        now_ms+=interval-16000;
+        now_ms+=down_wait-16000;
         room_reading("20"); tick(); expect(1,shift,-1);
         room_reading("20.2"); tick(); assert(sends==2);
     } else if (!strcmp(name,"curve_dispatch")) {
         panel_hm_snapshot_t view; panel_heishamon_snapshot(now_ms,&view);
         assert(panel_control_validate_curve_shift(&view,1));
         room_reading("20.1"); assert(!panel_control_validate_curve_shift(&view,1));
-        tick(); assert(!state().busy && sends==1);
-        now_ms+=interval; tick(); expect(1,shift,-1);
+        tick(); expect(1,shift,-1);
     } else if (!strcmp(name,"curve_late_feedback")) {
         room_reading("20.1"); tick(); assert(sends==1 && state().busy);
         confirm(); tick(); assert(sends==1);
-        now_ms+=interval-2; tick(); assert(sends==1);
+        now_ms+=down_wait-2; tick(); assert(sends==1);
         ++now_ms; tick(); expect(1,shift,0);
     } else abort();
 }
@@ -1016,14 +1070,15 @@ int main(int argc, char **argv) {
 SCENARIOS = ("dispatch_manual", "reconnect_running", "reconnect_paused",
              "curve_compressor_heat", "curve_compressor_both", "curve_compressor_dispatch", "curve_compressor_replay",
              "target_retry", "target_retry_newer", "target_retry_incoming",
-             "curve_missed_restart", "curve_rejoin_warmup", "curve_shared_warmup", "curve_warmup", "curve_warmup_dispatch", "curve_restart_full_range", "curve_retry_start", "curve_retry_stop", "curve_retry_restore",
+             "curve_intervals", "curve_missed_restart", "curve_rejoin_warmup", "curve_shared_warmup", "curve_warmup", "curve_warmup_dispatch", "curve_restart_full_range", "curve_retry_start", "curve_retry_stop", "curve_retry_restore",
              "curve_table", "curve_cycle_power", "curve_cycle_mode", "curve_cycle_floor",
              "curve_cycle_requeue", "curve_cycle_unsent_timeout", "curve_cycle_late", "curve_cycle_timeout",
              "curve_overshoot", "curve_overshoot_timeout",
              "curve_cycle_new_target", "curve_cycle_restore_cancel", "curve_cycle_cancel", "curve_cycle_unsent", "curve_cycle_replay",
              "curve_cycle_manual", "curve_cycle_disable", "curve_cycle_toggle", "curve_cycle_powerful", "curve_cycle_handover", "curve_cycle_interrupted",
              "curve_unconfirmed", "curve_takeover", "curve_fluctuations", "curve_all_offsets",
-             "curve_rise", "curve_rise_late", "curve_full_range", "curve_at_target", "curve_boundary_pause",
+             "curve_rise_boundary", "curve_rise", "curve_rise_late", "curve_reverse_dispatch", "curve_delayed_dispatch",
+             "curve_full_range", "curve_at_target", "curve_boundary_pause",
              "curve_late_feedback", "curve_powerful", "curve_target_change", "curve_timeout", "curve_floor_hot", "curve_floor_cancel", "curve_floor_steps",
              "curve_flow_night", "curve_flow_day", "curve_flow_reset", "curve_flow_bounds",
              "curve_flow_inflight", "curve_flow_unreachable", "curve_flow_target_drop", "curve_flow_cancel",

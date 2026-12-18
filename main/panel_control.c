@@ -31,7 +31,7 @@ static struct {
     bool startup_offset;
     uint64_t curve_configuration, source_revision, room_rise;
     cycle_action_t cycle_action;
-    int stop_target, stop_offset;
+    int stop_target, source_offset;
     panel_hm_field_t field;
     const char *command;
     uint64_t revision, deadline, mqtt_generation, master_generation, goal_revision;
@@ -54,13 +54,13 @@ static struct {
     uint64_t mqtt_generation, edited_ms;
 } curve_edit;
 static bool tank_failed;
-#ifndef CURVE_STEP_MS
-#define CURVE_STEP_MS (5ULL * 60 * 1000)
+#ifndef CURVE_MINUTE_MS
+#define CURVE_MINUTE_MS 60000ULL
 #endif
 #define FLOW_TRIAL_MS (3ULL * 60 * 60 * 1000)
 static struct {
     uint64_t configuration, master_generation, mqtt_generation;
-    uint64_t next_step;
+    uint64_t step_since;
     bool heated, stable;
     float heating_goal;
     uint64_t heating_reset, stable_reset, stable_since;
@@ -204,6 +204,8 @@ void panel_control_cv_sent(uint64_t deadline, uint64_t session)
             request.cycle_sent = true;
             if (request.cycle_action == CYCLE_RESTORE) cycle.restore_revision = request.revision;
         } else if (request.owned && request.action == PANEL_CV_SHIFT) {
+            // Only a published step starts the next interval, even if feedback is lost.
+            auto_curve.step_since = panel_now_ms();
             panel_room_clear_rise(request.room_rise);
         }
     }
@@ -593,7 +595,7 @@ static bool cycle_request_valid(const panel_hm_snapshot_t *view)
         view->function_revision == request.source_revision &&
         room.configuration_revision == request.curve_configuration &&
         cycle_demand(view, &room, &value) == request.cycle_action && value == request.value &&
-        (request.cycle_action != CYCLE_STOP || view->curve_correction.value == request.stop_offset);
+        (request.cycle_action != CYCLE_STOP || view->curve_correction.value == request.source_offset);
 }
 
 static void prepare_cycle(const panel_hm_snapshot_t *view)
@@ -628,7 +630,7 @@ static void prepare_cycle(const panel_hm_snapshot_t *view)
     request.source_revision = view->function_revision;
     if (action == CYCLE_STOP) {
         request.stop_target = (int)lroundf(room.target.value * 10);
-        request.stop_offset = (int)view->curve_correction.value;
+        request.source_offset = (int)view->curve_correction.value;
     }
     cycle.attempted = action;
     cycle.attempted_value = value;
@@ -649,8 +651,13 @@ static void confirm_cycle(panel_hm_snapshot_t *view)
         panel_cv_off(view) &&
         view->function_revision == request.source_revision + 1 &&
         view->fields[PANEL_HM_MODE].value == (request.source_mode == 0 ? 0 : 3)) {
-        panel_room_confirm_auto_stop(request.stop_target, request.stop_offset);
+        panel_room_confirm_auto_stop(request.stop_target, request.source_offset);
     }
+}
+
+static uint64_t curve_interval(const panel_room_control_input_t *room, bool up)
+{
+    return (up ? room->cv_step_up_minutes : room->cv_step_down_minutes) * CURVE_MINUTE_MS;
 }
 
 static void prepare_auto_curve(const panel_hm_snapshot_t *view)
@@ -664,6 +671,7 @@ static void prepare_auto_curve(const panel_hm_snapshot_t *view)
         memset(&auto_curve, 0, sizeof(auto_curve));
         return;
     }
+    uint64_t now = panel_now_ms();
     if (auto_curve.master_generation != owner.generation || auto_curve.mqtt_generation != view->mqtt_generation ||
         auto_curve.configuration != room.configuration_revision) {
         memset(&auto_curve, 0, sizeof(auto_curve));
@@ -672,29 +680,28 @@ static void prepare_auto_curve(const panel_hm_snapshot_t *view)
         auto_curve.master_generation = owner.generation;
         auto_curve.mqtt_generation = view->mqtt_generation;
         auto_curve.configuration = room.configuration_revision;
+        auto_curve.step_since = now;
     }
-    uint64_t now = panel_now_ms();
-    if (!auto_curve.next_step) auto_curve.next_step = now + CURVE_STEP_MS;
     if (PANEL_FLOW_MIN_ENABLED)
         learn_flow_min(view, &room, view->fields[PANEL_HM_COMPRESSOR].value > 0, now);
     int desired = panel_curve_desired(view, &room);
     int observed = (int)view->curve_correction.value;
-    // Recompute from the observed shift every interval, including after a timeout.
-    if (now < auto_curve.next_step || function_change.active || request.phase != CV_IDLE ||
+    // The next step's direction determines the wait, even after a reversal.
+    uint64_t interval = curve_interval(&room, desired > observed);
+    if (now - auto_curve.step_since < interval || function_change.active || request.phase != CV_IDLE ||
         desired > 5 || !live_curve_matches(observed)) return;
     if (desired == observed) {
         // At the lower bound a rise can only hold this interval.
         if (observed == -5 && room.room_rise) {
             panel_room_clear_rise(room.room_rise);
-            auto_curve.next_step = now + CURVE_STEP_MS;
+            auto_curve.step_since = now;
         }
         return;
     }
     if (queue_request(PANEL_CV_SHIFT, desired, view, false, true)) {
         request.curve_configuration = room.configuration_revision;
         request.room_rise = room.room_rise;
-        // A busy command queue may have delayed the actual correction.
-        auto_curve.next_step = now + CURVE_STEP_MS;
+        request.source_offset = observed;
     }
 }
 
@@ -710,14 +717,13 @@ bool panel_control_validate_curve_shift(const panel_hm_snapshot_t *view, int val
         } else {
             panel_room_control_input_t room;
             panel_room_control_input(&room);
-            active = room.configuration_revision == request.curve_configuration &&
+            // Recheck the live offset and interval in case either changed in the queue.
+            active = view->curve_correction.value == request.source_offset &&
+                panel_now_ms() - auto_curve.step_since >= curve_interval(&room, value > request.source_offset) &&
+                room.configuration_revision == request.curve_configuration &&
                 panel_curve_step_allowed(view, &room, value) &&
                 live_curve_matches((int)view->curve_correction.value);
-            // Enforce the interval from dispatch even when queuing took time.
-            if (active) {
-                request.room_rise = room.room_rise;
-                auto_curve.next_step = panel_now_ms() + CURVE_STEP_MS;
-            }
+            if (active) request.room_rise = room.room_rise;
         }
         if (!active) {
             request.phase = CV_IDLE;

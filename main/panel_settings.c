@@ -100,7 +100,8 @@ bool panel_settings_normalize_host(const char *input, char *output, size_t capac
 
 /* The broker connection itself must always remain a local preference. */
 enum preference { HOST, SENSOR, TARGET_TOPIC, ROOM_TARGET, POWERFUL, POWERFUL_STOP,
-                  POWERFUL_START_ON, POWERFUL_STOP_ON, CURVE_AUTO, CV_MARGIN, FLOW_MIN, CV_OFFSETS, PREF_COUNT };
+                  POWERFUL_START_ON, POWERFUL_STOP_ON, CURVE_AUTO, CV_MARGIN,
+                  CV_STEP_UP, CV_STEP_DOWN, FLOW_MIN, CV_OFFSETS, PREF_COUNT };
 
 static bool threshold_valid(enum preference key, int tenths)
 {
@@ -124,7 +125,7 @@ static int load_threshold(enum preference key, bool (*load)(char *, size_t), int
 
 static const char *const keys[PREF_COUNT] = {
     "heishamon", "room_sensor", "target_topic", "room_target", "powerful_delta", "powerful_stop",
-    "powerful_start_on", "powerful_stop_on", "curve_auto", "cv_margin", "flow_min", "cv_offsets"
+    "powerful_start_on", "powerful_stop_on", "curve_auto", "cv_margin", "cv_step_up", "cv_step_down", "flow_min", "cv_offsets"
 };
 static pthread_mutex_t sync_mutex = PTHREAD_MUTEX_INITIALIZER;
 static char sync_root[PANEL_HEISHAMON_PREFIX_MAX + 20];
@@ -142,6 +143,8 @@ static bool store_preference(enum preference key, const char *value)
     case SENSOR: return panel_settings_room_save(value);
     case TARGET_TOPIC: return panel_settings_listen_save(value);
     case ROOM_TARGET: return panel_settings_target_save(value);
+    case CV_STEP_UP:
+    case CV_STEP_DOWN: return panel_settings_cv_step_save(key == CV_STEP_UP, value);
     case CV_MARGIN: return panel_settings_cv_margin_save(value);
     case POWERFUL: return panel_settings_powerful_save(value);
     case POWERFUL_STOP: return panel_settings_powerful_stop_save(value);
@@ -211,6 +214,8 @@ static void apply_preference(enum preference key, const char *value, bool local,
         if (decode_flow_min(value, &floor)) panel_flow_min_restore(floor);
         break;
     }
+    case CV_STEP_UP:
+    case CV_STEP_DOWN: panel_room_set_cv_step(key == CV_STEP_UP, atoi(value)); break;
     case CV_MARGIN: panel_room_set_cv_margin(atoi(value)); break;
     case CURVE_AUTO: panel_room_set_curve_auto(*value == '1'); break;
     case POWERFUL_START_ON:
@@ -244,7 +249,8 @@ static bool save_preference(enum preference key, const char *value)
     bool changed = strcmp(prefs[key].value, value) || prefs[key].dirty;
     pthread_mutex_unlock(&sync_mutex);
     bool ok = !changed || store_preference(key, value);
-    if (ok && (changed || key == ROOM_TARGET)) {
+    // Explicit startup arguments override replay even when equal to local storage.
+    if (ok && (changed || key == ROOM_TARGET || key == CV_STEP_UP || key == CV_STEP_DOWN)) {
         pthread_mutex_lock(&sync_mutex);
         apply_preference(key, value, true, false);
         if (key == TARGET_TOPIC) saved_shared_target = 0;
@@ -270,6 +276,17 @@ bool panel_settings_save_powerful_threshold(int tenths)
 bool panel_settings_save_powerful_stop(int tenths)
 {
     return save_threshold(POWERFUL_STOP, tenths);
+}
+
+bool panel_settings_cv_step_valid(const char *minutes)
+{
+    return minutes && *minutes && *minutes != '0' && strlen(minutes) <= 4 &&
+           !minutes[strspn(minutes, "0123456789")] && atoi(minutes) <= PANEL_CV_STEP_MAX_MINUTES;
+}
+
+bool panel_settings_save_cv_step(bool up, const char *minutes)
+{
+    return panel_settings_cv_step_valid(minutes) && save_preference(up ? CV_STEP_UP : CV_STEP_DOWN, minutes);
 }
 
 bool panel_settings_save_cv_margin(int tenths)
@@ -300,6 +317,11 @@ void panel_settings_sync_begin(void)
 /* Wire temperatures are decimal Celsius with at most one fractional digit. */
 static bool normalize_preference(enum preference key, const char *text, char *out)
 {
+    if (key == CV_STEP_UP || key == CV_STEP_DOWN) {
+        if (!panel_settings_cv_step_valid(text)) return false;
+        strcpy(out, text);
+        return true;
+    }
     if (key == CV_OFFSETS) {
         panel_curve_table_t table;
         if (!panel_curve_decode(text, &table)) return false;
@@ -485,6 +507,13 @@ void panel_settings_init(void)
     load_meter_sharing();
     int threshold = load_threshold(POWERFUL, panel_settings_powerful_load, PANEL_POWERFUL_THRESHOLD_DEFAULT);
     int stop = load_threshold(POWERFUL_STOP, panel_settings_powerful_stop_load, PANEL_POWERFUL_STOP_DEFAULT);
+    char step_up[16], step_down[16];
+    bool saved_up = panel_settings_cv_step_load(true, step_up, sizeof(step_up)) && panel_settings_cv_step_valid(step_up);
+    bool saved_down = panel_settings_cv_step_load(false, step_down, sizeof(step_down)) && panel_settings_cv_step_valid(step_down);
+    if (!saved_up) snprintf(step_up, sizeof(step_up), "%d", PANEL_CV_STEP_UP_DEFAULT);
+    if (!saved_down) snprintf(step_down, sizeof(step_down), "%d", PANEL_CV_STEP_DOWN_DEFAULT);
+    panel_room_set_cv_step(true, atoi(step_up));
+    panel_room_set_cv_step(false, atoi(step_down));
     int saved_margin = load_threshold(CV_MARGIN, panel_settings_cv_margin_load, 0);
     int margin = saved_margin ? saved_margin : PANEL_CV_MARGIN_DEFAULT;
     panel_room_set_cv_margin(margin);
@@ -609,6 +638,10 @@ void panel_settings_init(void)
     snprintf(prefs[POWERFUL].value, sizeof(prefs[POWERFUL].value), "%d", threshold);
     snprintf(prefs[POWERFUL_STOP].value, sizeof(prefs[POWERFUL_STOP].value), "%d", stop);
     snprintf(prefs[CV_MARGIN].value, sizeof(prefs[CV_MARGIN].value), "%d", margin);
+    strcpy(prefs[CV_STEP_UP].value, step_up);
+    strcpy(prefs[CV_STEP_DOWN].value, step_down);
+    prefs[CV_STEP_UP].dirty = !saved_up;
+    prefs[CV_STEP_DOWN].dirty = !saved_down;
     prefs[CV_MARGIN].dirty = !saved_margin;
     panel_curve_encode(&table, prefs[CV_OFFSETS].value);
     strcpy(prefs[FLOW_MIN].value, floor_text);

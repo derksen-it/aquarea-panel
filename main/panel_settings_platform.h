@@ -33,6 +33,8 @@ bool panel_settings_powerful_save(const char *value);
 
 bool panel_settings_powerful_stop_load(char *value, size_t capacity);
 bool panel_settings_powerful_stop_save(const char *value);
+bool panel_settings_cv_step_load(bool up, char *value, size_t capacity);
+bool panel_settings_cv_step_save(bool up, const char *value);
 bool panel_settings_cv_margin_load(char *value, size_t capacity);
 bool panel_settings_cv_margin_save(const char *value);
 

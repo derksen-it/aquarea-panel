@@ -35,6 +35,7 @@ HARNESS = r'''
 static bool applied_dhw;
 static const char stop_topic[] = "heisha_panel/panasonic_heat_pump/powerful_stop_on";
 static const char offset_topic[] = "heisha_panel/panasonic_heat_pump/cv_offsets";
+static const char up_topic[] = "heisha_panel/panasonic_heat_pump/cv_step_up";
 static const char min_topic[] = "heisha_panel/panasonic_heat_pump/flow_min";
 static char published_stop;
 static bool capture_stop(const char *topic, const char *payload) {
@@ -83,6 +84,8 @@ int main(void) {
             panel_room_control_input(&room);
             ok = panel_flow_min_learn(room.flow_min, (panel_flow_min_t){atoi(command + 10), 0});
         }
+        else if (!strncmp(command, "up_echo ", 8))
+            panel_settings_sync_receive(up_topic, command + 8, strlen(command + 8), false);
         else if (!strncmp(command, "min_echo ", 9))
             panel_settings_sync_receive(min_topic, command + 9, strlen(command + 9), false);
         else if (!strncmp(command, "echo ", 5)) panel_settings_sync_receive(stop_topic, command + 5, 1, false);
@@ -91,6 +94,8 @@ int main(void) {
             panel_settings_sync_tick(false, capture_stop);
         }
         else if (!strncmp(command, "cutoff ", 7)) ok = panel_settings_save_powerful_stop(atoi(command + 7));
+        else if (!strncmp(command, "up ", 3)) ok = panel_settings_save_cv_step(true, command + 3);
+        else if (!strncmp(command, "down ", 5)) ok = panel_settings_save_cv_step(false, command + 5);
         else if (!strncmp(command, "margin ", 7)) ok = panel_settings_save_cv_margin(atoi(command + 7));
         else if (!strncmp(command, "boost ", 6)) ok = panel_settings_save_powerful_threshold(atoi(command + 6));
         else if (!strncmp(command, "tank ", 5)) ok = panel_settings_save_tank_target(atoi(command + 5));
@@ -137,6 +142,8 @@ int main(void) {
         cJSON_AddBoolToObject(root, "stop_on", state.powerful_stop_enabled);
         cJSON_AddNumberToObject(root, "published_stop", published_stop ? published_stop - '0' : -1);
         cJSON_AddNumberToObject(root, "cutoff", state.powerful_stop_tenths);
+        cJSON_AddNumberToObject(root, "up", room_input.cv_step_up_minutes);
+        cJSON_AddNumberToObject(root, "down", room_input.cv_step_down_minutes);
         cJSON_AddNumberToObject(root, "margin", room_input.cv_margin_tenths);
         cJSON_AddNumberToObject(root, "boost", state.powerful_threshold_tenths);
         cJSON_AddBoolToObject(root, "dhw", applied_dhw);
@@ -243,6 +250,29 @@ class SettingsTest(unittest.TestCase):
         self.assertTrue(self.command(self.probe())["curve_auto"])
         Path(str(self.path) + ".curve").write_text("heisha-settings-v1\ncurve_auto=2\n")
         self.assertFalse(self.command(self.probe())["curve_auto"])
+
+    def test_explicit_interval_equal_to_saved_value_wins_until_published(self):
+        self.assertTrue(self.command(self.probe(), "up 17")["ok"])
+        probe = self.probe()
+        self.assertTrue(self.command(probe, "up 17")["ok"])
+        self.assertEqual(self.command(probe, "up_echo 4")["up"], 17)
+        self.command(probe, "publish")
+        self.assertEqual(self.command(probe, "up_echo 4")["up"], 4)
+        self.assertEqual(self.command(probe, "up_echo 1.5")["up"], 4)
+
+    def test_cv_step_intervals(self):
+        probe = self.probe()
+        state = self.command(probe)
+        self.assertEqual((state["up"], state["down"]), (15, 10))
+        for key, minutes in (("up", 1440), ("down", 1)):
+            self.assertTrue(self.command(probe, f"{key} {minutes}")["ok"])
+            for invalid in ("0", "-1", "1441", "5.5", "10m", "99999999999"):
+                self.assertFalse(self.command(probe, f"{key} {invalid}")["ok"])
+        state = self.command(self.probe())
+        self.assertEqual((state["up"], state["down"]), (1440, 1))
+        Path(str(self.path) + ".cvstepup").write_text("heisha-settings-v1\ncv_step_up=0\n")
+        state = self.command(self.probe())
+        self.assertEqual((state["up"], state["down"]), (15, 1))
 
     def test_cv_margin(self):
         probe = self.probe()

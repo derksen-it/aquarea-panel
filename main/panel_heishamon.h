@@ -169,6 +169,10 @@ void panel_prevention_published(bool enabled);
 
 #define PANEL_POWERFUL_THRESHOLD_DEFAULT 10
 #define PANEL_POWERFUL_STOP_DEFAULT 5
+#define PANEL_CV_STEP_UP_DEFAULT 15
+#define PANEL_CV_STEP_DOWN_DEFAULT 10
+#define PANEL_CV_STEP_MAX_MINUTES 1440
+void panel_room_set_cv_step(bool up, int minutes);
 #define PANEL_CV_MARGIN_DEFAULT 2
 void panel_room_set_cv_margin(int tenths);
 void panel_room_set_powerful_enabled(bool start, bool stop);
@@ -192,6 +196,7 @@ typedef struct {
     uint64_t room_rise;  // A live rise pending one automatic step, zero otherwise.
     /* Nonzero only for a qualifying target edit, never a room reading alone. */
     uint64_t powerful_edit;
+    int cv_step_up_minutes, cv_step_down_minutes;
     int powerful_stop_tenths, cv_margin_tenths;
     bool powerful_stop_enabled, curve_auto, curve_sync_pending;
     int saved_offset;

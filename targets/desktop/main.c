@@ -24,12 +24,23 @@ int main(int argc, char **argv)
     const char *prefix = PANEL_HEISHAMON_DEFAULT_PREFIX;
     uint64_t stale_ms = PANEL_HEISHAMON_DEFAULT_STALE_MS;
     unsigned long duration_ms = 0;
+    const char *step_up = NULL, *step_down = NULL;
     bool offset_pending = false;
     int offset = 0;
     const char *screenshot = NULL;
     for(int i = 1; i < argc; ++i) {
         if(strcmp(argv[i], "--p4") == 0) size = 720;
         else if(strcmp(argv[i], "--s3") == 0) size = 480;
+        else if (!strcmp(argv[i], "--offset-up-minutes") || !strcmp(argv[i], "--offset-down-minutes")) {
+            const char *option = argv[i];
+            const char **step = !strcmp(option, "--offset-up-minutes") ? &step_up : &step_down;
+            if (*step || i + 1 >= argc || !panel_settings_cv_step_valid(argv[i + 1])) {
+                fprintf(stderr, "Specify %s once with a whole number of minutes from 1 to %d\n",
+                        option, PANEL_CV_STEP_MAX_MINUTES);
+                return EXIT_FAILURE;
+            }
+            *step = argv[++i];
+        }
         else if(strcmp(argv[i], "--offset") == 0) {
             const char *arg = i + 1 < argc ? argv[++i] : "";
             const char *digit = arg + (*arg == '-' || *arg == '+');
@@ -56,7 +67,7 @@ int main(int argc, char **argv)
             duration_ms = 100;
         }
         else {
-            fprintf(stderr, "Usage: %s [--p4|--s3] [--offset K] [--smoke-test] [--screenshot output.bmp] [--prefix topic] [--stale-seconds seconds]\n", argv[0]);
+            fprintf(stderr, "Usage: %s [--p4|--s3] [--offset K] [--offset-up-minutes N] [--offset-down-minutes N] [--smoke-test] [--screenshot output.bmp] [--prefix topic] [--stale-seconds seconds]\n", argv[0]);
             return EXIT_FAILURE;
         }
     }
@@ -84,6 +95,13 @@ int main(int argc, char **argv)
     lv_group_set_default(input_group);
     lv_indev_set_group(lv_sdl_keyboard_create(), input_group);
     panel_settings_init();
+    if ((step_up && !panel_settings_save_cv_step(true, step_up)) ||
+        (step_down && !panel_settings_save_cv_step(false, step_down))) {
+        fprintf(stderr, "Cannot save automatic offset intervals\n");
+        lv_deinit();
+        SDL_Quit();
+        return EXIT_FAILURE;
+    }
     panel_gui_start();
     if (atexit(panel_settings_stop) != 0 || !panel_settings_start()) {
         fprintf(stderr, "Cannot start HeishaMon settings worker\n");

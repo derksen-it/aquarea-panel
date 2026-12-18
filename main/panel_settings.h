@@ -58,6 +58,8 @@ bool panel_settings_save_room_target(int tenths);
 #define PANEL_POWERFUL_THRESHOLD_MAX (PANEL_ROOM_TARGET_MAX - PANEL_ROOM_TARGET_MIN)
 bool panel_settings_save_powerful_threshold(int tenths);
 bool panel_settings_save_powerful_stop(int tenths);
+bool panel_settings_cv_step_valid(const char *minutes);
+bool panel_settings_save_cv_step(bool up, const char *minutes);
 bool panel_settings_save_cv_margin(int tenths);
 bool panel_settings_save_curve_auto(bool enabled);
 bool panel_settings_save_powerful_enabled(bool stop, bool enabled);

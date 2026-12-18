@@ -64,6 +64,14 @@ bool panel_settings_powerful_save(const char *value) { return storage_save(value
 
 bool panel_settings_powerful_stop_load(char *value, size_t capacity) { return storage_load(value, capacity, "powerful_stop"); }
 bool panel_settings_powerful_stop_save(const char *value) { return storage_save(value, "powerful_stop"); }
+bool panel_settings_cv_step_load(bool up, char *value, size_t capacity)
+{
+    return storage_load(value, capacity, up ? "cv_step_up" : "cv_step_down");
+}
+bool panel_settings_cv_step_save(bool up, const char *value)
+{
+    return storage_save(value, up ? "cv_step_up" : "cv_step_down");
+}
 bool panel_settings_cv_margin_load(char *value, size_t capacity) { return storage_load(value, capacity, "cv_margin"); }
 bool panel_settings_cv_margin_save(const char *value) { return storage_save(value, "cv_margin"); }
 
