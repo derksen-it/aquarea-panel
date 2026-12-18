@@ -495,7 +495,6 @@ context in future sessions; later user instructions take precedence.
   **ESP32-S3-Touch-LCD-4B**, product number **32052**, 480 × 480, 16 MB flash,
   8 MB PSRAM, and native Wi-Fi. Use the same application code. **The S3 now has OTA**
   (user decision, December 10, 2026), with rollback and a password-free upload page.
-  An older USB-only S3 installation needs a full USB migration first.
   P4 build artifacts may be removed if needed,
   but this is not an instruction to remove P4 support.
 - The panel must communicate with HeishaMon independently over Wi-Fi, without
@@ -524,7 +523,10 @@ context in future sessions; later user instructions take precedence.
   `esp-idf` directory next to this project when `IDF_PATH` is unset. It sources
   that installation's `export.sh` and runs `idf.py build`. Do not depend on the
   maintainer's home directory or personal checkout layout.
-- Keep README.md as the entry point for prebuilt firmware and source builds.
+- Write README.md and doc/ for the current implementation. No version of
+  Heisha Panel has been released. Describe first installation and updates
+  from local builds. Omit migration instructions for development versions.
+  Keep README.md as the entry point for firmware files and source builds.
   Keep affiliate links there and detailed English guides in doc/. Keep
   internal architecture and development history in AGENTS.md.
 - `./build.sh` or `./build.sh desktop` builds the desktop in `build/desktop/`
@@ -885,10 +887,9 @@ context in future sessions; later user instructions take precedence.
   fresh. On actual mode/valve change, exclude earlier-cycle power values, allowing
   2 s for one decoded publication burst. There is no power integration/history.
 
-## S3 OTA migration — December 10, 2026
+## S3 OTA layout — December 10, 2026
 
-- The user explicitly superseded the previous S3 USB-only rule and requested
-  OTA, exactly 1 MiB reserved data, and the largest possible alternating slots.
+- Reserve exactly 1 MiB for data and maximize the two alternating OTA slots.
   S3 now uses ota_0/ota_1 of 0x770000 bytes (7.4375 MiB) at 0x20000/0x790000;
   storage is 1 MiB at 0xf00000 and ends at 16 MiB. Keep the existing NVS/PHY
   locations; add 8 KiB otadata at 0x10000. No factory slot is retained.
@@ -897,9 +898,8 @@ context in future sessions; later user instructions take precedence.
   both targets, including existing local sdkconfig files. OTA remains password
   free. Header validation checks the target-specific chip ID and project name;
   status reports the correct application filename and exact slot capacity.
-- A pre-OTA S3 installation requires a full USB flash of the newly generated
-  bootloader, table, otadata initial image and application. Do not attempt to
-  migrate partitions by uploading only an application image. Do not flash or
+- The first USB installation writes the bootloader, partition table, initial
+  OTA selection data and application. Do not flash or
   erase a board without explicit authorization. Reserved SPIFFS remains unused,
   with no history, SD logging or database added.
 - tools/upload.sh accepts an explicit p4/s3 profile; its original address-only form
@@ -1013,8 +1013,7 @@ Confirmed in two full-data publications:
   enabled. OTA/HTTP/rollback functions are linked; generated bootloader and app
   configurations enable rollback. P4 was not rebuilt for this latest OTA change.
   No firmware was flashed or physically tested by this agent.
-- New S3 layout needs a **full USB installation first**. Existing USB-only S3
-  firmware cannot migrate its partition layout by uploading an app binary.
+- The first installation requires USB.
   Physical display/touch, networking, upload, restart and rollback still require
   board validation. Do not flash/erase/change eFuses without explicit instruction.
 - For a follow-up on room regulation, first obtain Z1_Sensor_Settings and the

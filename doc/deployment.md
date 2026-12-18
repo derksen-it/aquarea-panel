@@ -1,53 +1,57 @@
-# Upload firmware and automate deployment
+# Update panels from the command line
 
-[Heisha Panel](../README.md)
+[Heisha Panel](../README.md) · [Update in a browser](install.md#update-over-wi-fi) · [Automate updates](#automate-updates-with-github-actions)
 
-## Upload from a terminal
+Use these instructions for panels already running Heisha Panel. For a
+new board, start with [USB installation](build.md#install-on-your-board-over-usb).
 
-[Build the firmware](build.md) first. Run the command for your board from
-the repository root, replacing the example IP with your panel address.
-For a browser upload, follow [Update over Wi-Fi](install.md#update-over-wi-fi).
+## Upload one firmware build
 
-```bash
-./tools/upload.sh p4 192.168.1.50
-./tools/upload.sh s3 192.168.1.51
-```
+1. [Build the firmware](build.md) for your board. The upload script uses
+   the existing build in `build/p4/` or `build/s3/`.
+2. Open the panel's IP address in a browser. Check the board, note the
+   active slot and wait for **Ready to update**.
+3. From the project directory, run **only the command for your board**.
+   Replace the example IP with yours. Keep the panel powered and use a
+   trusted network because the update page has no password.
 
-The script uploads the existing build and defaults to P4 if you omit the
-profile. If the transfer stops early, check the panel’s active slot and
-readiness before trying again.
+| Board | Command |
+| --- | --- |
+| P4 | `./tools/upload.sh p4 192.168.1.50` |
+| S3 | `./tools/upload.sh s3 192.168.1.51` |
 
-## Deploy a release with GitHub Actions
+After the restart, reopen the page. Verify **Ready to update** and a
+change from `ota_0` to `ota_1` or vice versa. If the connection dropped
+during upload, [check the active slot before retrying](install.md#if-the-update-stops).
 
-The [build workflow](../.github/workflows/build.yml) uses a self-hosted runner.
+## Automate updates with GitHub Actions
 
-Pushes and manual runs on `main` run desktop tests and build both panel
-firmware images. To deploy a commit already on `main`, push a release tag
-in the form `vMAJOR.MINOR.PATCH` (for example, `v0.2.0`) or select that tag
-for a manual run.
+Use the [build workflow](../.github/workflows/build.yml) if you operate a
+self-hosted Linux runner on the same trusted network as your panels.
+The runner needs the build tools, `curl`, `jq` and HTTP access to each panel.
 
-The self-hosted Linux runner verifies that the tag points to the checked-out
-commit and that the commit belongs to the history of `main`. Once the desktop
-tests and both firmware builds pass, the runner builds, installs and launches
-the Android app and updates the S3 and P4 one at a time. An offline tablet
-does not block panel updates. If one panel is offline, the workflow still
-attempts the other update.
-
-On the runner, put each panel's IPv4 address on one line in its own file.
+Reserve the panel addresses on your router. On the runner, save each IPv4
+address on one line in the corresponding file outside the repository.
 
 | Panel | Address file | Example |
 | --- | --- | --- |
 | S3 | `~/Projects/etc/heisha-panel/s3` | `192.168.1.51` |
 | P4 | `~/Projects/etc/heisha-panel/p4` | `192.168.1.50` |
 
-Keep these files outside Git and reserve the addresses on your DHCP server.
-The runner needs `curl`, `jq` and HTTP access to both panels on the trusted LAN.
-To deploy an existing build manually, use `./tools/deploy-panel.sh s3` or
-`./tools/deploy-panel.sh p4`.
+For Android, [pair the tablet and save its address](android.md#wireless-installation).
+Keep the same signing key for app updates.
 
-Each job checks the panel type and readiness, uploads once, then waits up
-to two minutes for the other OTA slot to report a successful startup. If a
-job fails, check that panel before rerunning the failed job.
+**A release tag starts installation on the configured devices.** Pushes
+and manual runs on `main` run tests and build both firmware images.
+To install, push a tag such as `v1.2.3` or select that tag for a manual run.
+The tag must match `vMAJOR.MINOR.PATCH` and point to a commit in the history
+of `main`.
 
-See [Wireless installation](android.md#wireless-installation) for the tablet
-address and ADB pairing instructions.
+After the tests and both builds pass, the runner installs and opens the
+Android app and updates the panels one at a time. An offline tablet does
+not block firmware updates. If one panel fails, check the other panel's
+result separately.
+
+For a manual update with the saved address, run `./tools/deploy-panel.sh s3`
+or `./tools/deploy-panel.sh p4`. The script checks the board, uploads once
+and waits up to two minutes for the other slot to report a successful start.

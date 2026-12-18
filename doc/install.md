@@ -1,50 +1,49 @@
 # Install or update panel firmware
 
-[Heisha Panel](../README.md)
+[Heisha Panel](../README.md) · [First setup](setup.md)
 
-**Public firmware downloads are planned.** If your panel already runs Heisha
-Panel, go straight to [first setup](setup.md) or [update over Wi-Fi](#update-over-wi-fi).
-If you have a new board and want to install it today, follow the
-[build and USB guide](build.md).
+| Your panel | Installation method |
+| --- | --- |
+| New board or a board running different software | [Build and flash over USB](build.md). This installs everything the board needs to start Heisha Panel. |
+| Heisha Panel is running and connected to Wi-Fi | Use a browser and the matching application file below. |
+| Heisha Panel is showing the setup wizard | [Finish setup](setup.md). You can skip the upload. |
 
 ## Choose the right file
 
-Check the [board model and revision](../README.md#choose-your-board) before
-installing anything. The P4 build supports revision 1.x with the ST7703
-display controller. The S3 and P4 use different firmware.
+Check the [model and display controller](../README.md#choose-your-board).
+On the update page, compare the expected filename with the file you have.
 
-| Board | Application file for Wi-Fi updates |
+| Board | Application file |
 | --- | --- |
 | Waveshare ESP32-P4-WIFI6-Touch-LCD-4B | `heisha_panel.bin` |
 | Waveshare ESP32-S3-Touch-LCD-4B | `heisha_panel_s3.bin` |
 
-## First installation over USB
-
-A new board needs a matching bootloader, partition table, OTA selection data
-and application. The same applies to [older USB-only S3 installations](s3.md#s3-ota-partition-layout).
-The application file alone cannot prepare the board for wireless updates.
-Until a complete installation package is available, use the
-[USB installation instructions](build.md#install-on-your-board-over-usb)
-after building from source.
+If you built the firmware yourself, look in `build/p4/` or `build/s3/`.
+Only upload the application. Keep the bootloader and partition table for
+[USB installation](build.md#install-on-your-board-over-usb).
 
 ## Update over Wi-Fi
 
-Use a trusted local network. The update page has no password. You only need
-a browser and the matching application file for this step.
+**Use a trusted local network.** Anyone who can reach the update page can
+upload firmware without a password. Keep the panel powered throughout.
 
-1. Find the panel's IP address in its Wi-Fi settings or your router's device list.
-   The serial log also shows `Update page: http://.../`.
-2. On the same network, open the panel address in a browser, for example
-   `http://192.168.1.50/`. Note the current version and slot (`ota_0` or `ota_1`).
-3. Wait until the page is ready. Select the matching application file from
-   the table above and click **Install update**. Never upload the bootloader
-   or partition table here.
-4. Keep power connected. The panel validates the chip and project, writes
-   the inactive slot and restarts.
-5. Reopen the page. Wait for readiness and check that the active slot changed.
-   The version can stay the same between builds. [Check both connections](setup.md#check-the-connection)
-   and the current heating state.
+1. Open **Settings → Wi-Fi** and note the panel's IP address. You can also
+   find it in your router's device list or the `Update page` line in the USB log.
+2. On the same network, open the panel's address in a browser, for example
+   `http://192.168.1.50/`. Write down the active slot, `ota_0` or `ota_1`.
+3. Wait for **Ready to update.** Select the application file and click
+   **Install update**. The panel checks the file and restarts.
+4. Reopen the page. Wait for **Ready to update** and confirm the other slot
+   is active. Two builds can show the same version number.
+5. [Check both connections](setup.md#check-the-connection) and confirm the
+   heating and tank states on the home screen.
 
-If the upload is interrupted, check the active slot and readiness before
-retrying. An unsuccessful startup can return the panel to the previous
-confirmed firmware. For command-line uploads, see [Deployment](deployment.md).
+## If the update stops
+
+Check the page again before retrying. If the slot changed and the page is
+ready, the update succeeded. If the original slot is active, the transfer may
+have failed or the panel may have returned to its last working firmware.
+Check the filename, network connection and power supply. If the panel can
+no longer start, use the [USB guide](build.md#install-on-your-board-over-usb).
+
+For scripted uploads, see [Update from a terminal](deployment.md).

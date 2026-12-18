@@ -1,99 +1,90 @@
-# Desktop app for Linux and macOS
+# Use Heisha Panel on Linux or macOS
 
-[Heisha Panel](../README.md)
+[Heisha Panel](../README.md) · [Try simulated readings](simulator.md) · [Connect a heat pump](setup.md#heishamon-and-mqtt)
 
-The desktop target runs the shared LVGL thermostat interface in a window. Use the mouse
-as a touchscreen. It also runs the same MQTT broker on port 1884. ESP-IDF and a
-connected board are not required. The computer supplies networking. This target
-does not emulate ESP32 hardware or provide firmware OTA updates.
+Use your mouse to tap the controls. The app uses your computer's network
+connection and can run its own MQTT broker on port **1884**. You can try
+the interface without a board, ESP-IDF or heat pump.
 
-## Build and run
+## Build the app
 
-Install CMake, Git, a C/C++ compiler, SDL2 and libcurl development files.
+Install the tools for your system. The first build also downloads dependencies.
 
-- Ubuntu/Debian: `sudo apt install build-essential cmake git libsdl2-dev libcurl4-openssl-dev`
-- Rocky Linux 9 (with EPEL enabled): `sudo dnf install gcc gcc-c++ cmake git SDL2-devel libcurl-devel`
-- macOS (with Apple's command-line tools installed): `brew install cmake sdl2`
+| System | Command |
+| --- | --- |
+| macOS with Apple's command-line tools and Homebrew | `brew install cmake sdl2` |
+| Ubuntu or Debian | `sudo apt install build-essential cmake git libsdl2-dev libcurl4-openssl-dev` |
+| Rocky Linux 9 with EPEL | `sudo dnf install gcc gcc-c++ cmake git SDL2-devel libcurl-devel` |
 
-macOS supplies libcurl through Apple's developer tools. The desktop build also
-downloads a pinned cJSON source archive. Its upstream license is retained.
-
-If you need a copy of the source, clone the repository and enter its directory.
-Skip this step if you already have a checkout.
+If you need the source, run these commands first.
 
 ```bash
 git clone https://github.com/derksen-it/heisha-panel.git
 cd heisha-panel
 ```
 
-Build and launch the app from the project directory.
+From the project directory, run `./build.sh desktop`.
+
+## Open the panel
+
+**On a live broker the desktop app can take over heating control.**
+To explore the controls separately, follow the [simulator guide](simulator.md)
+before opening the app.
+
+Run this command in a graphical session for a 720 × 720 window.
 
 ```bash
-./build.sh desktop
 ./build/desktop/heisha_panel_desktop --p4
 ```
 
-You can also build with `./build.sh` (desktop is the default).
-
-Use `--s3` instead of `--p4` for a 480 × 480 window. The default is 720 × 720.
-Close the window to exit. Both sizes use LVGL 9.3.0, matching the P4. The S3
-firmware uses LVGL 9.5.0, so its appearance still needs checking on the board.
-
-The first configuration downloads pinned LVGL and Espressif Mosquitto sources
-into `build/desktop/`. No separate Mosquitto service needs to be installed.
-SDL2 must already be installed. The build never downloads SDL2.
-A graphical desktop session is required for an interactive window.
-
-The home screen updates from HeishaMon messages on the configured prefix.
-Missing, invalid, offline, or expired readings remain unknown. The settings button
-opens the HeishaMon address and room-topic settings. Tap CV for heating controls.
-
-[Connect to HeishaMon](setup.md#heishamon-and-mqtt) or
-[send simulated measurements](simulator.md). The desktop app can become the
-[CV master](mqtt.md#multiple-panels) on a live broker. For an isolated
-configuration, see [local storage](mqtt.md#local-storage).
+Use `--s3` for 480 × 480. Open **Settings** to
+[connect HeishaMon and MQTT](setup.md#heishamon-and-mqtt). The app
+[remembers your settings](mqtt.md#local-storage) between sessions.
+Closing the window also stops the built-in broker if you use it.
 
 ## Automatic step intervals
 
-To change the automatic curve shift intervals, pass either or both options
-in whole minutes (1–1440). This example changes the wait to 20 minutes for
-+1 K and 8 minutes for −1 K.
+To change how often [Auto](curve.md) may adjust the heating curve,
+start the app with one or both options. Use whole minutes from 1 to 1440.
+
+| Option | Default | Effect |
+| --- | --- | --- |
+| `--offset-up-minutes` | 15 | Minimum wait for a +1 K step |
+| `--offset-down-minutes` | 10 | Minimum wait for a −1 K step |
+
+For example, allow increases every 20 minutes and decreases every 8 minutes.
 
 ```bash
 ./build/desktop/heisha_panel_desktop --offset-up-minutes 20 --offset-down-minutes 8
 ```
 
-These settings have no UI controls. An explicit argument overrides the
-retained value at startup, even when the desktop is a follower. Each panel
-saves the new value locally and the broker retains it for future starts.
-Omit either option to keep that direction's shared setting.
+These settings apply to **all panels on the same broker and prefix**.
+They have no on-screen controls. An explicit option overrides the saved
+broker value even on a follower. Each panel saves the change. Omit an
+option to keep its current setting.
 
 ## Set the offset once
 
-To set the absolute zone 1 curve shift once at startup, use an integer
-from −5 to +5 K. For example, this requests −5 K from the connected pump.
+**This sends a request to your heat pump.** The example sets the absolute
+zone 1 curve shift to −5 K. Choose a whole number from −5 to +5.
 
 ```bash
 ./build/desktop/heisha_panel_desktop --offset -5
 ```
 
-The desktop app waits up to 30 seconds for MQTT and valid feedback showing
-weather-compensated water control. If the reported shift already matches,
-it skips the command. Otherwise it sends one non-retained request and checks
-for fresh MQTT confirmation. Check the terminal for the result. The option
-works with either window size and the selected HeishaMon prefix. It leaves
-Auto enabled if it was already on, so Auto may change the shift again.
-Closing the app does not undo the command.
+Watch the terminal for the result. The app waits up to 30 seconds for MQTT
+and feedback showing weather-compensated water control. If the shift already
+matches, it skips the request. Otherwise it sends one command and checks for
+fresh confirmation. Closing the window leaves the shift in place. If Auto
+is on, it can adjust the shift again.
 
-## Test rendering and take screenshots
+## Preview without opening a window
 
-Use the dummy video driver for a three-second check without a graphical session.
+To save a screenshot, use a temporary settings file and a separate prefix.
+The app starts its broker, writes `output.bmp` and exits.
 
 ```bash
-SDL_VIDEODRIVER=dummy SDL_RENDER_DRIVER=software \
-  ./build/desktop/heisha_panel_desktop --p4 --smoke-test
+HEISHA_SETTINGS_FILE="$(mktemp -d)/settings.conf" \
+  SDL_VIDEODRIVER=dummy SDL_RENDER_DRIVER=software \
+  ./build/desktop/heisha_panel_desktop --prefix test_heat_pump --screenshot output.bmp
 ```
-
-This checks startup and rendering, not real touch input or board performance.
-The broker also runs during smoke tests and screenshots.
-Use `--screenshot output.bmp` to save a preview and exit.

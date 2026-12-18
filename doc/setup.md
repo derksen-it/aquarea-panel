@@ -1,142 +1,106 @@
-# Set up Heisha Panel
+# Connect your panel and room sensor
 
-[Heisha Panel](../README.md)
+[Heisha Panel](../README.md) · [Install firmware](install.md) · [Use the controls](controls.md)
 
-Start here when Heisha Panel is installed. For a new board, see
-[Installation](install.md). Desktop and Android users can skip to
-[HeishaMon and MQTT](#heishamon-and-mqtt).
+Have your Wi-Fi password and HeishaMon address ready. The panel reads pump
+settings over HTTP and uses MQTT to exchange live readings, commands and
+confirmations. Use a trusted network. The MQTT connection has no password
+or encryption.
 
-[Wi-Fi setup](#set-up-wi-fi-on-the-panel) · [Connection checks](#check-the-connection) ·
-[SwitchBot](#use-a-switchbot-meter-plus) · [MQTT room sensor](#use-an-mqtt-room-sensor-or-target)
-
-## Before you start
-
-Have your 2.4 GHz Wi-Fi password and HeishaMon address ready. Decide where
-the MQTT broker will run. For one standalone panel, choose **Internal broker**.
-If HeishaMon already uses a broker, connect the panel to that same broker.
-Use a trusted network because MQTT connections are unencrypted and unauthenticated.
+Using a [computer](desktop.md) or [tablet](android.md)? Use the device's
+network connection and go straight to [HeishaMon and MQTT](#heishamon-and-mqtt).
 
 ## Set up Wi-Fi on the panel
 
-On first start, the S3 and P4 guide you through three steps before opening
-the home screen. Desktop and Android use the system network and skip the wizard.
+On the S3 or P4, complete the three screens that appear at first start.
 
-1. **Wi-Fi**. Choose a 2.4 GHz WPA2/WPA3 Personal network or type its name.
-   Tap **Scan** to refresh the list. Enter the password and tap **Connect**.
-   The 30-second connection trial starts when you tap **Connect**. Once the
-   panel has an IP address and saves the network, tap **Next**.
-2. **HeishaMon**. The panel looks up `heishamon.local` using mDNS. If found,
-   tap the hostname or the displayed IP address to fill in the address field.
-   You can also type an address at any time. Tap **Connect** to save it.
-   The panel advances after it reads HeishaMon data over HTTP.
-   If the connection fails, the panel retries automatically. Tap **Connect**
-   to retry immediately, edit the address, or use **Back** to change networks.
-3. **MQTT settings**. Choose **Internal broker** to run the broker on the
-   panel or **External broker** to enter a broker address and optional port.
-   Tap **Use HeishaMon broker** to copy the broker IP address or hostname
-   and port from HeishaMon. This selects **External broker** on success.
-   You can edit the result. The panel only supports plain MQTT and does
-   not import credentials. If the lookup fails, your entry stays unchanged.
-   Tap **Finish setup** to save the choice and open the home screen.
-   The panel starts MQTT in the background. You can change these settings later
-   under **Settings**.
+1. **Wi-Fi** — Tap **Scan** and choose your 2.4 GHz WPA2/WPA3 Personal
+   network, or type the name. Enter the password and tap **Connect**.
+   When an IP address appears, tap **Next**.
+2. **HeishaMon** — Select the detected hostname or IP address, or enter it
+   yourself. Tap **Connect**. The wizard advances once the panel can read
+   HeishaMon. If `heishamon.local` fails, try its IP address.
+3. **MQTT settings** — Choose **Internal broker** for a standalone panel.
+   If HeishaMon already uses a broker, choose **External broker** and enter
+   its address. **Use HeishaMon broker** copies the host and port configured
+   in HeishaMon. Review them and tap **Finish setup**.
 
-If Wi-Fi setup fails, the panel retries the previously saved network, if any.
-It also reconnects automatically after a connection loss. Each panel keeps
-its own Wi-Fi details across restarts and normal firmware updates.
+The panel saves Wi-Fi details only after it gets an IP address. If the
+30-second connection attempt fails, check the password and signal. When
+changing networks, the panel tries to reconnect to the last saved network.
 
 ## HeishaMon and MQTT
 
-The HTTP address lets the panel read settings and measurements. Pump commands
-and confirmations use MQTT. Configure both connections.
+Open **Settings → MQTT** to review your choice. A broker is the server
+that delivers messages between HeishaMon and your panels.
 
-| Your setup | What to enter |
+| Where the broker runs | What to configure |
 | --- | --- |
-| P4 or S3 runs the broker | In HeishaMon, use the panel IP address and port `1883`. Leave username and password empty. |
-| Desktop runs the broker | In HeishaMon, use the computer's LAN IP and port `1884`. Leave username and password empty. |
-| Existing broker or another panel | In **Settings → MQTT**, enter the broker host and port. Use the same broker in HeishaMon. Android always uses an external broker. |
+| On the S3 or P4 | Choose **Internal broker**. In HeishaMon, enter the panel IP and port `1883`. |
+| On the desktop | Choose **Internal broker**. In HeishaMon, enter the computer's LAN IP and port `1884`. Keep the app open. |
+| On another device | Choose **External broker**. Enter the same host and port in HeishaMon and on every panel. Android always uses this option. |
 
-Enable HeishaMon's MQTT publications and command subscription. The panel
-defaults to the prefix `panasonic_heat_pump`. Use the same prefix on both
-sides. For a custom prefix, multiple panels or broker logs, see the
-[MQTT guide](mqtt.md).
+Leave the username and password empty for the built-in broker. In HeishaMon,
+enable MQTT publishing and the command subscription. Use the same topic
+prefix on both sides. The default is `panasonic_heat_pump`.
+[Check the prefix or connect more panels](mqtt.md).
 
 ### Set or change the HTTP address
 
-Open **Settings**, enter an IP address or hostname such as `heishamon.local`,
-and finish editing with Enter, the keyboard checkmark, or Back. Text fields
-save automatically when editing finishes. Switches and topic selections save
-immediately. There are no Save buttons or unsaved-change dialogs. Invalid text
-shows an error and keeps the previous saved setting. Both the on-screen keyboard
-and desktop keyboard can be used. An optional HTTP port is accepted, for example `192.0.2.20:8080`.
-Leaving the address empty disables automatic reads.
+Open **Settings** and enter the HeishaMon hostname or IP, for example
+`heishamon.local` or `192.0.2.20:8080`. Press Enter, the keyboard checkmark
+or **Back** to save. Invalid entries leave the saved address unchanged.
+Clearing the field disables automatic HTTP reads. Tap **Reload** to read
+the settings again.
 
 ## Check the connection
 
-The home screen shows two independent connection indicators. **MQTT connected**
-means fresh MQTT feedback has arrived. **HeishaMon connected** means an HTTP
-refresh succeeded within the freshness interval. HTTP failures and MQTT outages
-affect their own indicators. Heat pump faults appear separately below the title.
+Look for **HeishaMon connected** and **MQTT connected** on the home screen.
+The first confirms a recent HTTP read. The second confirms fresh MQTT data.
+The wizard can finish while MQTT is still disconnected.
 
-| What you see | What to check |
+| Symptom | What to try |
 | --- | --- |
-| HeishaMon disconnected | Check the HTTP address, try the IP instead of `heishamon.local` and tap **Reload**. |
-| MQTT disconnected | Verify broker address, port and topic prefix, then check for [incoming messages](mqtt.md#internal-mqtt-broker). |
+| HeishaMon disconnected | Check the HTTP address. Try the IP instead of the hostname and tap **Reload**. |
+| MQTT data is stale or missing | Check the broker, port and prefix. [Look for incoming messages](mqtt.md#internal-mqtt-broker). |
 | No room temperature | Select a sensor below and wait for a live reading. |
-| CV switch unavailable | Check that this panel is the [master](mqtt.md#multiple-panels) and has fresh pump feedback. |
+| CV switch unavailable | Check that this panel is the [master](mqtt.md#multiple-panels) and that the pump is reporting its state. |
 
 ## Use a SwitchBot Meter Plus
 
-**One room sensor can serve all your panels.** For best results, place it
-in the room you want to control and select **Use** on one panel.
+1. Place the meter in the room you want to heat, within Bluetooth range of
+   an S3 or P4. Scanning starts automatically. No pairing or hub is needed.
+2. Open **Settings → Bluetooth**. Identify the meter by its Bluetooth address.
+   A direct reading also shows humidity, signal strength and battery level
+   when available.
+3. Select **Use**. This chooses one room sensor for all panels on the same
+   broker and prefix. Clearing **Use** selects **None**.
+4. If another panel needs the reading over MQTT, enable **Share** on one
+   panel that receives the meter directly. For a single panel, leave it off.
 
-The S3 and P4 scan automatically for nearby SwitchBot Meter Plus sensors.
-No pairing or SwitchBot Hub is needed. The P4 requires C6 firmware that
-reports BLE over SDIO. If that capability is missing, the P4 can still
-receive temperatures via MQTT from another panel.
+**Use** and **Share** are independent. Each panel remembers which meters it
+shares. You can share several meters and use one for heating. A P4 whose
+C6 firmware lacks Bluetooth over SDIO can receive another panel's shared
+reading over MQTT.
 
-Open **Settings → Bluetooth** to see meters found locally or through MQTT.
-Each row shows the sensor's Bluetooth address and temperature. Direct reception
-also shows humidity (RH), battery level (Bat) and signal strength in dBm.
-
-- **Share** publishes the individual meter topic from this panel. It is off
-  by default and saved locally for each meter. Check it on just one panel
-  in Bluetooth range of that meter. You can share several meters.
-- **Use** selects one meter as the room temperature sensor on all panels
-  sharing the broker and HeishaMon prefix. It updates **Room temperature
-  sensor** in Settings. Uncheck it to select **None**. The Share checkboxes
-  stay unchanged.
-
-For panels outside Bluetooth range, enable **Share** on a panel that receives
-the meter directly. For example, a meter with address `AA:BB:CC:DD:EE:FF`
-publishes `21.7` for 21.7 °C on `sensors/switchbot_AABBCCDDEEFF/temperature`.
-The panel publishes at most once every 10 seconds per shared meter.
-The broker retains the last shared temperature for each meter. A newly connected
-panel displays that value immediately in the usual format. The value may be old.
-Only a live MQTT or Bluetooth reading can drive automatic control or update
-the master's separate retained room temperature topic. The master publishes
-that topic even with **Share** off.
-
-Turning off **Share** stops new publications from this panel. The broker keeps
-the last retained value until another publication replaces or clears it.
-Without a live reading, the initial display expires after 60 seconds. Live
-meter readings also expire after 60 seconds without an update. The meter then disappears
-from the list unless **Share** or **Use** is checked. If MQTT disconnects,
-a direct Bluetooth reading remains valid for up to 60 seconds from reception.
+A stored reading can appear immediately. Heating control waits for a live
+reading. After 60 seconds without an update, the reading expires. If a
+meter disappears, move it closer and check its battery. Selected or shared
+meters stay listed. [See the MQTT topics for shared meters](mqtt.md#current-room-temperature).
 
 ## Use an MQTT room sensor or target
 
-In **Settings**, choose the measured temperature under **Room temperature sensor**
-and the desired temperature under **Room target topic**. For example, publish
-the reading to `sensors/living_room/temperature` and the target to
-`sensors/living_room/target_temperature`. The panel keeps the room name from
-older `thermostat/` selections. Update external publishers and subscribers to
-use the new `sensors/` prefix.
+Have your home automation system publish temperatures in degrees Celsius.
+Then open **Settings** and select the corresponding topics.
 
-Both lists hide unselected topics more than 15 minutes after the last valid
-update received by the panel. Each selected topic stays visible, even after
-a restart. A new valid update makes a hidden topic available again.
+| Setting | Example topic | Example value |
+| --- | --- | --- |
+| **Room temperature sensor** | `sensors/living_room/temperature` | `19.6` |
+| **Room target topic** | `sensors/living_room/target_temperature` | `20.0` |
 
-Choose **None** under **Room target topic** to set the target directly on
-the panel. Open [Heating and hot water](controls.md) to check readings and
-adjust the target. [Automatic curve shift](curve.md) is optional and starts off.
+Leave **Room target topic** at **None** to set the target on the panel.
+If a topic is missing, publish a fresh reading. The panel hides unselected
+topics after 15 minutes without an update. Selected topics stay visible.
+
+Next, [set the room target](controls.md#room-target). To have the panel adjust
+heating automatically, [enable Auto](curve.md).
